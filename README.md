@@ -143,7 +143,9 @@ O frontend é HTML, CSS e JS puros, sem build: edite `web/` e recarregue a pági
 │   ├── fonts/               # Archivo (variável, licença OFL)
 │   └── icons/
 ├── Dockerfile               # build multi-stage, imagem final Alpine sem root
-├── docker-compose.yml       # app + Postgres
+├── docker-compose.yml       # app + Postgres (local)
+├── docker-compose.prod.yml  # produção no app-server (Traefik)
+├── deploy/backup.sh         # backup diário da produção
 └── .env.example
 ```
 
@@ -201,17 +203,36 @@ O app segue o guia da Refrigério: só azuis e branco (marinho `#032146` como fu
 
 ## Deploy em devservice.com.br
 
-A imagem é única: o Go serve a API e o frontend na porta 8080.
+Produção: **https://estoque.devservice.com.br**, no servidor `app-server`, pasta `/opt/contador-estoque`.
+O Traefik do servidor (rede `proxy`) cuida do HTTPS. O Postgres fica só na rede interna, sem porta publicada.
 
-1. Crie o subdomínio (ex.: `estoque.devservice.com.br`) apontando para o servidor.
-2. No Coolify, crie um recurso **Docker Compose** a partir deste repositório.
-3. Defina `JWT_SECRET`, `ADMIN_PASSWORD` e `POSTGRES_PASSWORD` fortes nas variáveis do recurso.
-4. Aponte o domínio para o serviço `app`, porta `8080`, com HTTPS ativo (obrigatório para instalar no iPhone).
-5. Remova o mapeamento `ports:` do serviço `app` se o proxy acessar pela rede interna.
+O [`docker-compose.prod.yml`](docker-compose.prod.yml) é um arquivo completo: **não combine com o `docker-compose.yml`**. O serviço se chama `estoque-web`, e não `app`, porque o nginx de outro projeto na mesma rede encaminha para `http://app:8080`.
 
-O backend lê o IP real do `X-Forwarded-For` para o limite de tentativas de login.
+**Atualizar** (sempre com backup antes):
+
+```bash
+ssh app-server
+cd /opt/contador-estoque
+docker compose exec -T estoque-backup sh /backup.sh agora
+git pull
+docker compose up -d --build --wait
+```
+
+O `.env` do servidor (fora do git) tem `COMPOSE_FILE=docker-compose.prod.yml`, por isso os comandos não precisam de `-f`. Ele também guarda `JWT_SECRET`, `POSTGRES_PASSWORD` e `ADMIN_PASSWORD`. Nunca rode `docker compose down -v`: apaga o banco.
+
+**DNS e certificado:** registro A `estoque` apontando para o IP do servidor, em "DNS only" no Cloudflare. Se o app subir antes de o DNS existir, o certificado falha. Depois de criar o registro, rode `docker compose restart estoque-web` para o Traefik tentar de novo.
+
+**Backup em produção:** o serviço `estoque-backup` grava um backup por dia, a partir das 03:30, em `/opt/contador-estoque/backups` e mantém 30 dias. Os manuais (`manual-*`) não são apagados. Para restaurar, com o app parado:
+
+```bash
+docker compose stop estoque-web
+gunzip -c backups/ARQUIVO.sql.gz | docker compose exec -T estoque-db psql -v ON_ERROR_STOP=1 -1 -U estoque estoque
+docker compose start estoque-web
+```
 
 ## Backup e manutenção
+
+No ambiente local:
 
 ```bash
 # backup

@@ -3,3 +3,4 @@
 *.exe
 .DS_Store
 backup-*.sql.gz
+/backups/

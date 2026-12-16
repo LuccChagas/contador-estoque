@@ -1,0 +1,75 @@
+# Produção no app-server (Traefik). Arquivo completo: NÃO combinar com o docker-compose.yml.
+# O serviço não pode se chamar "app": o nginx do JCI está na mesma rede "proxy"
+# e encaminha para http://app:8080, então o nome repetido desviaria o tráfego dele.
+name: contador-estoque
+
+services:
+  estoque-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: estoque
+      POSTGRES_USER: estoque
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - interna
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U estoque -d estoque"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  estoque-web:
+    build: .
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      estoque-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://estoque:${POSTGRES_PASSWORD}@estoque-db:5432/estoque?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD no .env}
+      TZ_APP: America/Sao_Paulo
+    networks:
+      - interna
+      - proxy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.estoque.rule=Host(`estoque.devservice.com.br`)
+      - traefik.http.routers.estoque.entrypoints=websecure
+      - traefik.http.routers.estoque.tls.certresolver=letsencrypt
+      - traefik.http.services.estoque.loadbalancer.server.port=8080
+
+  estoque-backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      estoque-db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: estoque-db
+      PGUSER: estoque
+      PGDATABASE: estoque
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    networks:
+      - interna
+
+networks:
+  interna:
+  proxy:
+    external: true
+
+volumes:
+  pgdata:
