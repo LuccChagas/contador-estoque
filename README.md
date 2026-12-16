@@ -29,6 +29,7 @@ No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem an
 | Tela | O que faz |
 |---|---|
 | **Login** | Usuário e senha. Gera um token JWT válido por 30 dias, guardado no aparelho. |
+| **Primeiro acesso** | Quem entra com senha provisória (usuário recém-criado, senha redefinida pelo admin ou o admin inicial) cai na tela **Crie sua senha** e só usa o app depois de trocar. A API também bloqueia (403) as outras rotas até a troca. |
 | **Início** | Abas com cada produto, número grande e botões **−** e **+** (somam a "quantidade por toque" do produto). O botão do meio lança uma quantidade de uma vez, como entrada ou saída, com observação opcional. No topo: zerar, editar e mais opções (ajustar contagem, ver histórico, mudar a ordem). No celular, deslize para os lados para trocar de produto. |
 | **Todos** | Todos os produtos em cards com − e +. Os produtos abaixo do estoque mínimo aparecem com a etiqueta **ESTOQUE BAIXO**. |
 | **+ (central)** | Cadastra produto: nome, unidade (un, pct, kg…), quantidade por toque, alerta de estoque baixo e estoque inicial. |
@@ -63,7 +64,8 @@ docker compose up -d --build
 
 Abra **http://localhost:8080** e entre com `ADMIN_USER` / `ADMIN_PASSWORD` do `.env`.
 
-- O administrador é criado só na primeira subida, com o banco vazio. Se você trocar a senha no `.env` depois, ela não muda: troque pela tela **Opções**.
+- O administrador é criado só na primeira subida, com o banco vazio, e no primeiro login precisa criar a própria senha. Mudar `ADMIN_PASSWORD` no `.env` depois não altera nada.
+- Para cadastrar a equipe: **Opções → Equipe → Adicionar usuário** com uma senha provisória. Cada pessoa cria a própria senha no primeiro acesso. **Senha** na lista redefine para uma provisória nova.
 - Para abrir no celular na mesma rede Wi-Fi, use `http://IP-DO-SEU-COMPUTADOR:8080`.
 - Comandos úteis:
 
@@ -144,7 +146,7 @@ Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Be
 | GET | `/api/health` | — | Verificação de saúde |
 | POST | `/api/auth/login` | `{username, password}` | Retorna `{token, expires_at, user}`. Bloqueia o IP por 10 min após 8 erros. |
 | GET | `/api/me` | — | Usuário logado |
-| PUT | `/api/me/password` | `{current, new}` | Troca a própria senha |
+| PUT | `/api/me/password` | `{current, new}` | Troca a própria senha e libera o acesso se ela era provisória |
 | GET | `/api/products` | — | Produtos ativos, em ordem |
 | POST | `/api/products` | `{name, unit?, step?, min_alert?, quantity?}` | Cria um produto (`quantity` = estoque inicial) |
 | PUT | `/api/products/{id}` | `{name?, unit?, step?, min_alert?, clear_min_alert?}` | Edita um produto |
@@ -153,8 +155,8 @@ Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Be
 | POST | `/api/products/{id}/move` | `{kind, amount?, note?}` | `kind`: `in`, `out` (amount 0 = passo do produto), `set` (amount = valor final) ou `reset` |
 | GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products=1,2`, `group=auto\|hour\|day\|week\|month\|none` | `{groups, totals, truncated}` |
 | GET | `/api/users` | — | Admin: lista a equipe |
-| POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário |
-| PUT | `/api/users/{id}/password` | `{password}` | Admin: redefine a senha |
+| POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário com senha provisória |
+| PUT | `/api/users/{id}/password` | `{password}` | Admin: redefine para uma senha provisória (troca obrigatória no próximo login) |
 | DELETE | `/api/users/{id}` | — | Admin: remove um usuário (o acesso cai na hora) |
 
 Exemplo:
@@ -167,7 +169,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/history?from=2026-
 
 ## Banco de dados
 
-- `users`: login, nome, hash bcrypt e se é administrador.
+- `users`: login, nome, hash bcrypt, se é administrador e `must_change_password` (senha provisória).
 - `products`: nome, unidade, quantidade atual, passo, alerta mínimo, ordem e se está arquivado.
 - `movements`: uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
 

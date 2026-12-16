@@ -25,6 +25,8 @@ type User struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	IsAdmin  bool   `json:"is_admin"`
+	// MustChangePassword: primeiro acesso ou senha redefinida pelo admin.
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 type claims struct {
@@ -69,6 +71,11 @@ func (a *App) requireAuth(next http.Handler) http.Handler {
 			writeErr(w, 401, "usuário não encontrado")
 			return
 		}
+		// Enquanto a senha provisória não for trocada, só libera ver o próprio usuário e trocar a senha.
+		if u.MustChangePassword && r.URL.Path != "/api/me" && r.URL.Path != "/api/me/password" {
+			writeErr(w, 403, "troque sua senha provisória para continuar")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
 }
@@ -85,8 +92,8 @@ func (a *App) requireAdmin(next http.Handler) http.HandlerFunc {
 
 func (a *App) userByUsername(ctx context.Context, username string) (User, error) {
 	var u User
-	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin FROM users WHERE username=$1`, username).
-		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin)
+	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin, must_change_password FROM users WHERE username=$1`, username).
+		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword)
 	return u, err
 }
 
@@ -108,8 +115,8 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var u User
 	var hash string
-	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, password_hash FROM users WHERE username=$1`, in.Username).
-		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &hash)
+	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, must_change_password, password_hash FROM users WHERE username=$1`, in.Username).
+		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// compara contra um hash fixo para não revelar se o usuário existe pelo tempo de resposta
 		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password))
@@ -152,6 +159,10 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "a nova senha precisa ter pelo menos 8 caracteres")
 		return
 	}
+	if in.New == in.Current {
+		writeErr(w, 400, "a nova senha precisa ser diferente da atual")
+		return
+	}
 	u := userFrom(r)
 	var hash string
 	if err := a.db.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id=$1`, u.ID).Scan(&hash); err != nil {
@@ -163,11 +174,12 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newHash, _ := bcrypt.GenerateFromPassword([]byte(in.New), bcrypt.DefaultCost)
-	if _, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1 WHERE id=$2`, string(newHash), u.ID); err != nil {
+	if _, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1, must_change_password=FALSE WHERE id=$2`, string(newHash), u.ID); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	u.MustChangePassword = false
+	writeJSON(w, 200, u)
 }
 
 func clientIP(r *http.Request) string {

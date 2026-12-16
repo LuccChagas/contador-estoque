@@ -17,7 +17,7 @@ type UserRow struct {
 }
 
 func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, created_at FROM users ORDER BY username`)
+	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, must_change_password, created_at FROM users ORDER BY username`)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -26,7 +26,7 @@ func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	list := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.CreatedAt); err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
@@ -59,10 +59,10 @@ func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	var u UserRow
 	err := a.db.QueryRow(r.Context(), `
-		INSERT INTO users (username, name, password_hash, is_admin) VALUES ($1,$2,$3,$4)
+		INSERT INTO users (username, name, password_hash, is_admin, must_change_password) VALUES ($1,$2,$3,$4,TRUE)
 		ON CONFLICT (username) DO NOTHING
-		RETURNING id, username, name, is_admin, created_at`, in.Username, in.Name, string(hash), in.IsAdmin).
-		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.CreatedAt)
+		RETURNING id, username, name, is_admin, must_change_password, created_at`, in.Username, in.Name, string(hash), in.IsAdmin).
+		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.CreatedAt)
 	if err != nil {
 		writeErr(w, 409, "usuário já existe")
 		return
@@ -110,7 +110,7 @@ func (a *App) handleResetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1 WHERE id=$2`, string(hash), id)
+	tag, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2`, string(hash), id)
 	if err != nil || tag.RowsAffected() == 0 {
 		writeErr(w, 404, "usuário não encontrado")
 		return

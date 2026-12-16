@@ -295,3 +295,4 @@ dialog::backdrop { background: #021229cc; }
   .login-side { flex: 1; }
   .login-card { margin: auto; }
 }
+.login-card p.muted { margin: 0; font-size: 14px; line-height: 1.5; }

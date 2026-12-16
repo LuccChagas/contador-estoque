@@ -40,6 +40,10 @@ async function api(method, path, body) {
     logout();
     throw new Error((data && data.error) || "Sessão expirada");
   }
+  if (res.status === 403 && data && /senha provisória/.test(data.error || "")) {
+    if (state.user) state.user.must_change_password = true;
+    showFirstPassword();
+  }
   if (!res.ok) throw new Error((data && data.error) || "Erro " + res.status);
   return data;
 }
@@ -111,7 +115,50 @@ function confirmModal(title, text, okLabel = "Confirmar", danger = false) {
 function showLogin() {
   $("#app-view").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
+  $("#login-form").classList.remove("hidden");
+  $("#first-pwd-form").classList.add("hidden");
 }
+
+// Primeiro acesso ou senha redefinida pelo admin: obriga a criar uma senha própria.
+function showFirstPassword(prefill = "") {
+  $("#app-view").classList.add("hidden");
+  $("#login-view").classList.remove("hidden");
+  $("#login-form").classList.add("hidden");
+  const f = $("#first-pwd-form");
+  f.reset();
+  f.username.value = state.user ? state.user.username : "";
+  f.current.value = prefill;
+  f.current.closest("label").classList.toggle("hidden", !!prefill);
+  $("#first-pwd-name").textContent = state.user ? (state.user.name || state.user.username) : "";
+  f.classList.remove("hidden");
+  (prefill ? f.new : f.current).focus();
+}
+
+$("#first-pwd-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#first-pwd-error");
+  err.classList.add("hidden");
+  const fail = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  if (f.new.value !== f.confirm.value) return fail("As senhas novas não são iguais.");
+  if (f.new.value.length < 8) return fail("A nova senha precisa ter pelo menos 8 caracteres.");
+  const btn = $("button[type=submit]", f);
+  btn.disabled = true;
+  try {
+    const u = await api("PUT", "/me/password", { current: f.current.value, new: f.new.value });
+    state.user = u;
+    store.set("user", u);
+    f.reset();
+    toast("Senha criada");
+    await startApp();
+  } catch (ex) {
+    fail(ex.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#first-pwd-cancel").addEventListener("click", logout);
 
 function logout() {
   state.token = null;
@@ -134,8 +181,10 @@ $("#login-form").addEventListener("submit", async (e) => {
     state.user = r.user;
     store.set("token", r.token);
     store.set("user", r.user);
+    const typed = fd.get("password");
     e.target.reset();
-    await startApp();
+    if (r.user.must_change_password) showFirstPassword(typed);
+    else await startApp();
   } catch (ex) {
     err.textContent = ex.message;
     err.classList.remove("hidden");
@@ -701,7 +750,7 @@ async function loadUsers() {
     const users = await api("GET", "/users");
     box.innerHTML = users.map((x) => `
       <div class="user-row">
-        <div class="grow"><div>${esc(x.name || x.username)} ${x.is_admin ? '<span class="tag">admin</span>' : ""}</div><div class="muted">${esc(x.username)}</div></div>
+        <div class="grow"><div>${esc(x.name || x.username)} ${x.is_admin ? '<span class="tag">admin</span>' : ""}</div><div class="muted">${esc(x.username)}${x.must_change_password ? " · aguardando 1º acesso" : ""}</div></div>
         <button class="btn small" data-user-pass="${x.id}">Senha</button>
         ${x.id !== state.user.id ? `<button class="btn small danger" data-user-del="${x.id}" data-name="${esc(x.username)}">Remover</button>` : ""}
       </div>`).join("");
@@ -732,7 +781,8 @@ $("#view-config").addEventListener("click", async (e) => {
       <label>Nova senha<input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
       <div class="modal-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Salvar</button></div>`,
     async (a, fd) => {
-      await api("PUT", "/me/password", { current: fd.get("current"), new: fd.get("new") });
+      state.user = await api("PUT", "/me/password", { current: fd.get("current"), new: fd.get("new") });
+      store.set("user", state.user);
       toast("Senha alterada");
     });
   }
@@ -741,7 +791,8 @@ $("#view-config").addEventListener("click", async (e) => {
       <h2>Novo usuário</h2>
       <label>Nome<input name="name" maxlength="60" placeholder="Ex.: João"></label>
       <label>Usuário (login)<input name="username" autocapitalize="none" autocorrect="off" required placeholder="joao"></label>
-      <label>Senha inicial<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+      <label>Senha provisória<input type="text" name="password" minlength="8" autocomplete="off" required></label>
+      <p class="muted">A pessoa vai criar a própria senha no primeiro acesso.</p>
       <label class="item"><span class="grow">Administrador</span><span class="switch"><input type="checkbox" name="is_admin"><span></span></span></label>
       <div class="modal-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Criar</button></div>`,
     async (a, fd) => {
@@ -752,8 +803,9 @@ $("#view-config").addEventListener("click", async (e) => {
   }
   if (b.dataset.userPass) {
     openModal(`
-      <h2>Definir nova senha</h2>
-      <label>Nova senha<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+      <h2>Redefinir senha</h2>
+      <label>Senha provisória<input type="text" name="password" minlength="8" autocomplete="off" required></label>
+      <p class="muted">No próximo acesso a pessoa terá que criar uma senha nova.</p>
       <div class="modal-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Salvar</button></div>`,
     async (a, fd) => {
       await api("PUT", `/users/${b.dataset.userPass}/password`, { password: fd.get("password") });
@@ -788,6 +840,7 @@ async function startApp() {
   try {
     state.user = await api("GET", "/me");
     store.set("user", state.user);
+    if (state.user.must_change_password) { showFirstPassword(); return; }
     await loadProducts();
   } catch (e) {
     if (!state.token) return;
