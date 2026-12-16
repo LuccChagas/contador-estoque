@@ -59,7 +59,7 @@ func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	var u UserRow
-	err := a.db.QueryRow(r.Context(), `
+	err := a.queryRowAs(r, `
 		INSERT INTO users (username, name, password_hash, is_admin, must_change_password) VALUES ($1,$2,$3,$4,TRUE)
 		ON CONFLICT (username) DO NOTHING
 		RETURNING id, username, name, is_admin, must_change_password, active, created_at`, in.Username, in.Name, string(hash), in.IsAdmin).
@@ -82,7 +82,7 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Desativa em vez de apagar: o nome continua aparecendo no histórico.
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET active=FALSE WHERE id=$1 AND active`, id)
+	tag, err := a.execAs(r, `UPDATE users SET active=FALSE WHERE id=$1 AND active`, id)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -112,7 +112,7 @@ func (a *App) handleResetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2`, string(hash), id)
+	tag, err := a.execAs(r, `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2`, string(hash), id)
 	if err != nil || tag.RowsAffected() == 0 {
 		writeErr(w, 404, "usuário não encontrado")
 		return
@@ -126,7 +126,7 @@ func (a *App) handleReactivateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "id inválido")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET active=TRUE WHERE id=$1 AND NOT active`, id)
+	tag, err := a.execAs(r, `UPDATE users SET active=TRUE WHERE id=$1 AND NOT active`, id)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return

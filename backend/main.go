@@ -100,6 +100,8 @@ func (a *App) routes(webDir string) http.Handler {
 	mux.Handle("POST /api/products/{id}/move", auth(a.handleMove))
 
 	mux.Handle("GET /api/history", auth(a.handleHistory))
+	mux.Handle("GET /api/audit", auth(a.handleAudit))
+	mux.Handle("GET /api/snapshot", auth(a.handleSnapshot))
 
 	mux.Handle("GET /api/users", admin(a.handleListUsers))
 	mux.Handle("POST /api/users", admin(a.handleCreateUser))

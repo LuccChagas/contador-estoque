@@ -174,7 +174,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newHash, _ := bcrypt.GenerateFromPassword([]byte(in.New), bcrypt.DefaultCost)
-	if _, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1, must_change_password=FALSE WHERE id=$2`, string(newHash), u.ID); err != nil {
+	if _, err := a.execAs(r, `UPDATE users SET password_hash=$1, must_change_password=FALSE WHERE id=$2`, string(newHash), u.ID); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}

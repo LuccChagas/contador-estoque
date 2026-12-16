@@ -23,7 +23,7 @@ const state = {
   products: [],
   currentId: store.get("currentId", null),
   settings: Object.assign({ vibrate: true, keepAwake: false }, store.get("settings", {})),
-  hist: Object.assign({ period: "7d", from: "", to: "", product: "", group: "auto" }, store.get("histFilters", {})),
+  hist: Object.assign({ tab: "mov", period: "7d", from: "", to: "", product: "", group: "auto", at: "" }, store.get("histFilters", {})),
 };
 
 /* ---------------- API ---------------- */
@@ -248,6 +248,13 @@ function move(id, kind, amount = 0, note = "") {
   queues.set(id, next);
 }
 
+function updatedLine(p) {
+  if (!p.updated_by) return "";
+  const d = new Date(p.updated_at);
+  const today = new Date().toDateString() === d.toDateString();
+  return `Atualizado por ${esc(p.updated_by)} ${today ? "às" : "em " + dfShort.format(d) + " às"} ${dfTime.format(d)}`;
+}
+
 function renderCounts(id, bump = false) {
   const p = productById(id);
   if (!p) return;
@@ -259,6 +266,7 @@ function renderCounts(id, bump = false) {
     }
   });
   $$(`[data-low="${id}"]`).forEach((el) => el.classList.toggle("hidden", !isLow(p)));
+  $$(`[data-upd="${id}"]`).forEach((el) => { el.innerHTML = updatedLine(p); });
   $$(`.counter-card[data-id="${id}"]`).forEach((el) => el.classList.toggle("low", isLow(p)));
 }
 
@@ -363,6 +371,7 @@ function productMenu(p) {
       <button class="item" value="set">${icon("hash")}<span class="grow">Ajustar contagem</span></button>
       <button class="item" value="edit">${icon("edit")}<span class="grow">Editar produto</span></button>
       <button class="item" value="history">${icon("clock")}<span class="grow">Ver histórico</span></button>
+      <button class="item" value="audit">${icon("edit")}<span class="grow">Ver alterações do cadastro</span></button>
       ${idx > 0 ? `<button class="item" value="left">${icon("chev", "flip")}<span class="grow">Mover para a esquerda</span></button>` : ""}
       ${idx < state.products.length - 1 ? `<button class="item" value="right">${icon("chev")}<span class="grow">Mover para a direita</span></button>` : ""}
     </div>
@@ -374,8 +383,8 @@ function productMenu(p) {
       if (action === "edit") productForm(p);
       if (action === "left") moveProduct(p, -1).catch((e) => toast(e.message, true));
       if (action === "right") moveProduct(p, 1).catch((e) => toast(e.message, true));
-      if (action === "history") {
-        Object.assign(state.hist, { product: String(p.id) });
+      if (action === "history" || action === "audit") {
+        Object.assign(state.hist, { product: String(p.id), tab: action === "audit" ? "audit" : "mov" });
         store.set("histFilters", state.hist);
         location.hash = "#/historico";
       }
@@ -435,6 +444,7 @@ function renderHome() {
       <div class="counter-main">
         <div class="big-number" data-count="${p.id}">${n(p.quantity)}</div>
         <div class="counter-sub">${esc(p.unit)}${p.step > 1 ? ` · ${p.step} por toque` : ""}</div>
+        <div class="updated-by" data-upd="${p.id}">${updatedLine(p)}</div>
         <div class="low-badge ${isLow(p) ? "" : "hidden"}" data-low="${p.id}"><span>Estoque baixo · mín. ${p.min_alert ?? 0}</span></div>
       </div>
       <div class="counter-buttons">
@@ -505,6 +515,7 @@ function renderTodos() {
             <div>
               <div class="num" data-count="${p.id}">${n(p.quantity)}</div>
               <button class="name" data-act="open">${esc(p.name)} ${icon("chev")}</button>
+              <div class="tm-meta" data-upd="${p.id}">${updatedLine(p)}</div>
             </div>
             <button class="mini plus" data-act="in" aria-label="Aumentar ${esc(p.name)}">${icon("plus")}</button>
           </div>`).join("")}
@@ -584,38 +595,138 @@ function groupClass(g) {
   return g.net >= 0 ? "in" : "out";
 }
 
+const HIST_TABS = [["mov", "Movimentos"], ["audit", "Alterações"], ["tm", "Máquina do tempo"]];
+
+function localDateTimeValue(d = new Date()) {
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 async function renderHistory() {
   const el = $("#view-historico");
   const h = state.hist;
   if (h.product && !productById(Number(h.product))) h.product = "";
-  el.innerHTML = `
-    <h1 class="page-title">Histórico</h1>
-    <div class="page-body">
-      <div class="chips full" role="group" aria-label="Período">
-        ${PERIODS.map(([k, l]) => `<button class="chip ${h.period === k ? "active" : ""}" data-period="${k}"><span>${l}</span></button>`).join("")}
-      </div>
-      <div class="filters">
-        <label class="full">Produto
+  const tab = h.tab || "mov";
+  const productSelect = `<label class="full">Produto
           <select name="product">
             <option value="">Todos os produtos</option>
             ${state.products.map((p) => `<option value="${p.id}" ${String(p.id) === h.product ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
           </select>
+        </label>`;
+  let filters = "";
+  if (tab === "tm") {
+    filters = `
+      <div class="filters">
+        <label class="full">Ver o estoque como estava em
+          <input type="datetime-local" name="at" value="${esc(h.at || localDateTimeValue())}" max="${localDateTimeValue()}">
         </label>
-        <label>Agrupar
+      </div>`;
+  } else {
+    filters = `
+      <div class="chips full" role="group" aria-label="Período">
+        ${PERIODS.map(([k, l]) => `<button class="chip ${h.period === k ? "active" : ""}" data-period="${k}"><span>${l}</span></button>`).join("")}
+      </div>
+      <div class="filters">
+        ${productSelect}
+        ${tab === "mov" ? `<label>Agrupar
           <select name="group">${GROUPS.map(([k, l]) => `<option value="${k}" ${h.group === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-        </label>
+        </label>` : ""}
         <label class="${h.period === "custom" ? "" : "hidden"}">De<input type="date" name="from" value="${esc(h.from)}"></label>
         <label class="${h.period === "custom" ? "" : "hidden"}">Até<input type="date" name="to" value="${esc(h.to)}"></label>
+      </div>`;
+  }
+  el.innerHTML = `
+    <h1 class="page-title">Histórico</h1>
+    <div class="page-body">
+      <div class="seg hist-tabs">
+        ${HIST_TABS.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-htab="${k}">${l}</button>`).join("")}
       </div>
+      ${filters}
       <div id="hist-results"><p class="muted">Carregando…</p></div>
     </div>`;
   await loadHistory();
+}
+
+const FIELD_LABELS = { name: "Nome", unit: "Unidade", step: "Qtd. por toque", min_alert: "Alerta mínimo", archived: "Removido",
+  quantity: "Quantidade", username: "Usuário", is_admin: "Administrador", active: "Ativo", must_change_password: "Senha provisória" };
+const ACTION_LABELS = { create: "Criou", update: "Alterou", archive: "Removeu", restore: "Restaurou", deactivate: "Desativou",
+  reactivate: "Reativou", password: "Trocou a senha de" };
+
+function fmtVal(k, v) {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? "sim" : "não";
+  return esc(String(v));
+}
+
+async function loadAudit(box) {
+  const h = state.hist;
+  const [from, to] = periodRange(h);
+  const qs = new URLSearchParams();
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  if (h.product) { qs.set("entity", "product"); qs.set("entity_id", h.product); }
+  const list = await api("GET", "/audit?" + qs);
+  if (!list.length) return `<div class="empty"><p>Nenhuma alteração de cadastro nesse período.</p></div>`;
+  let lastDay = "";
+  return `<ul class="timeline">${list.map((e) => {
+    let d = dfDay.format(new Date(e.at)); d = d.charAt(0).toUpperCase() + d.slice(1);
+    const head = d !== lastDay ? `<li class="day-head">${d}</li>` : "";
+    lastDay = d;
+    const what = e.entity === "product" ? "produto" : "usuário";
+    const fields = e.action === "update" || e.action === "create"
+      ? e.changed.filter((k) => FIELD_LABELS[k] && (e.action === "update" || k === "name" || k === "quantity"))
+          .map((k) => `<div class="diff"><span>${FIELD_LABELS[k]}</span> ${e.action === "update" ? `<s>${fmtVal(k, e.before[k])}</s> → ` : ""}<b>${fmtVal(k, e.after[k])}</b></div>`).join("")
+      : "";
+    return `${head}<li class="tl-item ${e.action === "archive" || e.action === "deactivate" ? "out" : e.action === "create" || e.action === "restore" ? "in" : "adj"}">
+      <div class="tl-head"><span class="when">${dfTime.format(new Date(e.at))}</span></div>
+      <div class="tl-prod">${esc(e.user)}</div>
+      <div class="tl-main">${ACTION_LABELS[e.action] || e.action} ${what} “${esc(e.entity_name || (e.after && (e.after.name || e.after.username)) || "#" + e.entity_id)}”</div>
+      ${fields ? `<div class="diffs">${fields}</div>` : ""}
+    </li>`;
+  }).join("")}</ul>`;
+}
+
+async function loadTimeMachine(box) {
+  const at = state.hist.at || localDateTimeValue();
+  const data = await api("GET", "/snapshot?at=" + encodeURIComponent(new Date(at).toISOString()));
+  const when = new Date(data.at);
+  const list = data.products.filter((p) => !p.archived);
+  const head = `<div class="section-label">Estoque em ${dfShort.format(when)} às ${dfTime.format(when)}</div>`;
+  if (!list.length) return head + `<div class="empty"><p>Nenhum produto existia nesse momento.</p></div>`;
+  return head + `<div class="cards">${list.map((p) => {
+    const now = productById(p.id);
+    const diff = now ? now.quantity - p.quantity : null;
+    const low = p.min_alert !== null && p.quantity <= p.min_alert;
+    return `<div class="card counter-card tm-card ${low ? "low" : ""}">
+      <span class="low-flag">Estoque baixo</span>
+      <span></span>
+      <div>
+        <div class="num">${n(p.quantity)}</div>
+        <div class="name">${esc(p.name)} · ${esc(p.unit)}</div>
+        <div class="tm-meta">${p.last_move_at ? `Última contagem ${dfShort.format(new Date(p.last_move_at))} ${dfTime.format(new Date(p.last_move_at))} por ${esc(p.last_move_by || "—")}` : "Sem movimentos até aqui"}</div>
+        ${diff !== null && diff !== 0 ? `<div class="tm-meta">Hoje: ${n(now.quantity)} (${signed(diff)})</div>` : ""}
+      </div>
+      <span></span>
+    </div>`;
+  }).join("")}</div>
+  <p class="group-hint">Nomes e alertas antigos aparecem como eram na data. Alterações de cadastro feitas antes desta função existir não têm versão anterior.</p>`;
 }
 
 let histSeq = 0;
 async function loadHistory() {
   const box = $("#hist-results");
   if (!box) return;
+  const tab = state.hist.tab || "mov";
+  if (tab !== "mov") {
+    const seq = ++histSeq;
+    try {
+      const html = tab === "audit" ? await loadAudit(box) : await loadTimeMachine(box);
+      if (seq === histSeq) box.innerHTML = html;
+    } catch (e) {
+      box.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    }
+    return;
+  }
   const h = state.hist;
   const [from, to] = periodRange(h);
   const qs = new URLSearchParams({ group: h.group });
@@ -677,6 +788,13 @@ async function loadHistory() {
 }
 
 $("#view-historico").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-htab]");
+  if (t) {
+    state.hist.tab = t.dataset.htab;
+    store.set("histFilters", state.hist);
+    renderHistory();
+    return;
+  }
   const c = e.target.closest("[data-period]");
   if (!c) return;
   state.hist.period = c.dataset.period;
@@ -690,7 +808,7 @@ $("#view-historico").addEventListener("click", (e) => {
 
 $("#view-historico").addEventListener("change", (e) => {
   const name = e.target.name;
-  if (!["product", "group", "from", "to"].includes(name)) return;
+  if (!["product", "group", "from", "to", "at"].includes(name)) return;
   state.hist[name] = e.target.value;
   store.set("histFilters", state.hist);
   loadHistory();

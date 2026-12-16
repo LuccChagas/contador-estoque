@@ -304,3 +304,15 @@ dialog::backdrop { background: #021229cc; }
   .side-logout:hover { color: var(--branco); }
   .sidenav .side-mountain { margin-top: 0; }
 }
+
+/* Histórico: abas, alterações e máquina do tempo */
+.hist-tabs { grid-template-columns: repeat(3, 1fr); margin-bottom: 16px; }
+.hist-tabs button { padding: 11px 6px; color: var(--muted); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+.hist-tabs button.on { background: var(--ceu); color: var(--marinho); }
+.diffs { margin-top: 8px; display: grid; gap: 4px; }
+.diff { font-size: 14px; color: var(--gelo); }
+.diff span { display: inline-block; min-width: 110px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; font-weight: 600; }
+.diff s { color: var(--muted); }
+.updated-by, .tm-meta { color: var(--muted); font-size: 12px; margin-top: 4px; text-align: center; }
+.tm-card .num { font-size: 48px; }
+input[type="datetime-local"] { color-scheme: dark; min-width: 0; }

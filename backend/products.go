@@ -18,13 +18,15 @@ type Product struct {
 	MinAlert  *int      `json:"min_alert"`
 	Position  int       `json:"position"`
 	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy string    `json:"updated_by"`
 }
 
-const productCols = `id, name, unit, quantity, step, min_alert, position, updated_at`
+const productCols = `id, name, unit, quantity, step, min_alert, position, updated_at,
+	COALESCE((SELECT COALESCE(NULLIF(u.name,''), u.username) FROM users u WHERE u.id = products.updated_by), '')`
 
 func scanProduct(row pgx.Row) (Product, error) {
 	var p Product
-	err := row.Scan(&p.ID, &p.Name, &p.Unit, &p.Quantity, &p.Step, &p.MinAlert, &p.Position, &p.UpdatedAt)
+	err := row.Scan(&p.ID, &p.Name, &p.Unit, &p.Quantity, &p.Step, &p.MinAlert, &p.Position, &p.UpdatedAt, &p.UpdatedBy)
 	return p, err
 }
 
@@ -109,7 +111,7 @@ func (a *App) handleCreateProduct(w http.ResponseWriter, r *http.Request) {
 		qty = *in.Quantity
 	}
 	ctx := r.Context()
-	tx, err := a.db.Begin(ctx)
+	tx, err := a.beginAs(r)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -152,7 +154,7 @@ func (a *App) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	p, err := scanProduct(a.db.QueryRow(r.Context(), `
+	p, err := scanProduct(a.queryRowAs(r, `
 		UPDATE products SET
 			name = COALESCE($2, name),
 			unit = COALESCE($3, unit),
@@ -179,7 +181,7 @@ func (a *App) handleArchiveProduct(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "id inválido")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE products SET archived=TRUE, archived_at=now(), archived_by=$2, updated_at=now() WHERE id=$1 AND NOT archived`, id, userFrom(r).ID)
+	tag, err := a.execAs(r, `UPDATE products SET archived=TRUE, archived_at=now(), archived_by=$2, updated_at=now() WHERE id=$1 AND NOT archived`, id, userFrom(r).ID)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -199,7 +201,7 @@ type ArchivedProduct struct {
 
 func (a *App) handleListArchived(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.Query(r.Context(), `
-		SELECT p.id, p.name, p.unit, p.quantity, p.step, p.min_alert, p.position, p.updated_at, p.archived_at,
+		SELECT p.id, p.name, p.unit, p.quantity, p.step, p.min_alert, p.position, p.updated_at, '' AS updated_by, p.archived_at,
 		       COALESCE(NULLIF(u.name,''), u.username, '')
 		FROM products p LEFT JOIN users u ON u.id = p.archived_by
 		WHERE p.archived ORDER BY p.archived_at DESC NULLS LAST, p.id`)
@@ -211,7 +213,7 @@ func (a *App) handleListArchived(w http.ResponseWriter, r *http.Request) {
 	list := []ArchivedProduct{}
 	for rows.Next() {
 		var p ArchivedProduct
-		if err := rows.Scan(&p.ID, &p.Name, &p.Unit, &p.Quantity, &p.Step, &p.MinAlert, &p.Position, &p.UpdatedAt, &p.ArchivedAt, &p.ArchivedBy); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Unit, &p.Quantity, &p.Step, &p.MinAlert, &p.Position, &p.UpdatedAt, &p.UpdatedBy, &p.ArchivedAt, &p.ArchivedBy); err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
@@ -226,7 +228,7 @@ func (a *App) handleRestoreProduct(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "id inválido")
 		return
 	}
-	p, err := scanProduct(a.db.QueryRow(r.Context(), `
+	p, err := scanProduct(a.queryRowAs(r, `
 		UPDATE products SET archived=FALSE, archived_at=NULL, archived_by=NULL, updated_at=now(),
 			position = COALESCE((SELECT max(position)+1 FROM products WHERE NOT archived), 0)
 		WHERE id=$1 AND archived RETURNING `+productCols, id))
@@ -250,7 +252,7 @@ func (a *App) handleReorderProducts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := a.db.Begin(ctx)
+	tx, err := a.beginAs(r)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -290,7 +292,7 @@ func (a *App) handleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tx, err := a.db.Begin(ctx)
+	tx, err := a.beginAs(r)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return

@@ -36,7 +36,15 @@ No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem an
 | **Histórico** | Filtros por período (hoje, ontem, 7 dias, 30 dias, este mês, tudo ou datas escolhidas) e por produto. Mostra um resumo do período por produto (entradas, saídas, ajustes, saldo, estoque inicial → final) e a linha do tempo agrupada. |
 | **Opções** | Sair da conta (também no menu lateral no PC), alterar a própria senha, vibração, manter a tela ligada, instruções de instalação e, para administradores, a gestão da equipe (criar usuário, redefinir senha, remover). |
 
-**Agrupamento do histórico.** Em vez de uma linha por toque:
+**Histórico em três abas.**
+
+- **Movimentos:** entradas, saídas e ajustes de estoque, com quem fez e quando.
+- **Alterações:** toda criação ou mudança de cadastro, com quem fez, quando e o valor antes → depois. Vale para produto (nome, unidade, qtd. por toque, alerta, remoção e restauração) e, para admins, para usuários (criação, desativação, troca de senha).
+- **Máquina do tempo:** escolha uma data e hora e veja o estoque de cada produto como estava naquele momento, com nome e alerta daquela época, quem fez a última contagem e a diferença para hoje.
+
+Na tela Início e em Todos, cada produto mostra "Atualizado por Fulano às HH:MM".
+
+**Agrupamento dos movimentos.** Em vez de uma linha por toque:
 
 - **Automático (padrão):** toques seguidos da mesma pessoa no mesmo produto, com até 10 minutos entre eles, viram um lançamento só. Exemplo: `14:05 – 14:12 · 5KG · ▲ Entrada +12 · 85 → 97 pct · 12 lançamentos · João`.
 - **Por hora / dia / semana / mês:** soma tudo de cada produto naquele intervalo.
@@ -157,6 +165,8 @@ Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Be
 | POST | `/api/products/{id}/restore` | — | Admin: restaura um produto removido |
 | POST | `/api/products/reorder` | `{ids: [3,1,2]}` | Muda a ordem das abas |
 | POST | `/api/products/{id}/move` | `{kind, amount?, note?}` | `kind`: `in`, `out` (amount 0 = passo do produto), `set` (amount = valor final) ou `reset` |
+| GET | `/api/audit` | `entity=product\|user`, `entity_id`, `from`, `to` | Registro de alterações (antes/depois, quem e quando). Não-admins veem só produtos |
+| GET | `/api/snapshot` | `at` (RFC 3339, ex. `2026-12-16T15:00:00Z`) | Estado de todos os produtos naquele momento |
 | GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products=1,2`, `group=auto\|hour\|day\|week\|month\|none` | `{groups, totals, truncated}` |
 | GET | `/api/users` | — | Admin: lista a equipe |
 | POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário com senha provisória |
@@ -176,6 +186,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/history?from=2026-
 
 - `users`: login, nome, hash bcrypt, se é administrador e `must_change_password` (senha provisória).
 - `products`: nome, unidade, quantidade atual, passo, alerta mínimo, ordem e se está arquivado.
+- `audit_log` (imutável): versões de produtos e usuários (`before`/`after` em JSONB, sem o hash da senha), gravadas por gatilhos no próprio Postgres. O autor vem de `app.user_id`, definido pela API em cada transação. Assim, nenhuma alteração passa sem registro.
 - `movements` (imutável): uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
 
 Para criar uma nova migração, adicione `backend/migrations/002_algo.sql`. Ela roda uma vez e fica registrada em `schema_migrations`.
