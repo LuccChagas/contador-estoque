@@ -359,7 +359,7 @@ function renderHome() {
   el.innerHTML = `
     <div class="tabs-bar">
       <div class="tabs" role="tablist">
-        ${state.products.map((x) => `<button class="tab ${x.id === state.currentId ? "active" : ""}" data-tab="${x.id}" role="tab">${esc(x.name)}</button>`).join("")}
+        ${state.products.map((x) => `<button class="tab ${x.id === state.currentId ? "active" : ""}" data-tab="${x.id}" role="tab"><span>${esc(x.name)}</span></button>`).join("")}
       </div>
       <button class="icon-btn" data-action="new-product" aria-label="Novo produto">${icon("plus")}</button>
       <a class="icon-btn" href="#/todos" aria-label="Todos">${icon("list")}</a>
@@ -374,7 +374,7 @@ function renderHome() {
       <div class="counter-main">
         <div class="big-number" data-count="${p.id}">${n(p.quantity)}</div>
         <div class="counter-sub">${esc(p.unit)}${p.step > 1 ? ` · ${p.step} por toque` : ""}</div>
-        <div class="low-badge ${isLow(p) ? "" : "hidden"}" data-low="${p.id}">${icon("alert")} Estoque baixo (mín. ${p.min_alert ?? 0})</div>
+        <div class="low-badge ${isLow(p) ? "" : "hidden"}" data-low="${p.id}"><span>Estoque baixo · mín. ${p.min_alert ?? 0}</span></div>
       </div>
       <div class="counter-buttons">
         <button class="round minus" data-act="out" aria-label="Diminuir">${icon("minus")}</button>
@@ -439,12 +439,13 @@ function renderTodos() {
       ${state.products.length ? `<div class="cards">
         ${state.products.map((p) => `
           <div class="card counter-card ${isLow(p) ? "low" : ""}" data-id="${p.id}">
+            <span class="low-flag">Estoque baixo</span>
             <button class="mini" data-act="out" aria-label="Diminuir ${esc(p.name)}">${icon("minus")}</button>
             <div>
               <div class="num" data-count="${p.id}">${n(p.quantity)}</div>
               <button class="name" data-act="open">${esc(p.name)} ${icon("chev")}</button>
             </div>
-            <button class="mini" data-act="in" aria-label="Aumentar ${esc(p.name)}">${icon("plus")}</button>
+            <button class="mini plus" data-act="in" aria-label="Aumentar ${esc(p.name)}">${icon("plus")}</button>
           </div>`).join("")}
       </div>` : emptyState()}
     </div>`;
@@ -508,8 +509,8 @@ function signed(v) { return (v > 0 ? "+" : v < 0 ? "−" : "") + n(Math.abs(v));
 
 function groupLine(g) {
   const parts = [];
-  if (g.in) parts.push(`<span class="c-in">Entrada +${n(g.in)}</span>`);
-  if (g.out) parts.push(`<span class="c-out">Saída −${n(g.out)}</span>`);
+  if (g.in) parts.push(`<span class="c-in">▲ Entrada +${n(g.in)}</span>`);
+  if (g.out) parts.push(`<span class="c-out">▼ Saída −${n(g.out)}</span>`);
   if (g.adjust || g.kinds.includes("set") || g.kinds.includes("reset")) {
     const label = g.kinds.includes("reset") && g.quantity_after === 0 && !g.in && !g.out ? "Zerado" : `Ajuste ${signed(g.adjust)}`;
     parts.push(`<span class="c-adj">${label}</span>`);
@@ -530,7 +531,7 @@ async function renderHistory() {
     <h1 class="page-title">Histórico</h1>
     <div class="page-body">
       <div class="chips full" role="group" aria-label="Período">
-        ${PERIODS.map(([k, l]) => `<button class="chip ${h.period === k ? "active" : ""}" data-period="${k}">${l}</button>`).join("")}
+        ${PERIODS.map(([k, l]) => `<button class="chip ${h.period === k ? "active" : ""}" data-period="${k}"><span>${l}</span></button>`).join("")}
       </div>
       <div class="filters">
         <label class="full">Produto
@@ -659,7 +660,7 @@ async function renderConfig() {
   const el = $("#view-config");
   const u = state.user || {};
   el.innerHTML = `
-    <h1 class="page-title">Configurações</h1>
+    <h1 class="page-title">Opções</h1>
     <div class="page-body">
       <div class="group-label">Conta</div>
       <div class="group">

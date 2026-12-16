@@ -1,74 +1,214 @@
-# Contador de Estoque
+# Contador de Estoque · Refrigério Distribuidora
 
-App web interno para contar estoque (ex.: gelo 5kg, 3kg), feito para usar no celular e no PC.
-Instala no iPhone como app (atalho na Tela de Início) e funciona em tela cheia.
+App web interno para a equipe contar o estoque (gelo 5 kg, 3 kg, açaí, etc.) pelo celular ou pelo PC.
+No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem anúncio nem tela de pagamento.
 
-- **Backend:** Go (net/http), JWT (HS256), bcrypt, PostgreSQL (pgx)
-- **Frontend:** HTML/CSS/JS puro, PWA, tema escuro, responsivo (barra inferior no celular, menu lateral no PC)
-- **Infra local:** Docker Compose (app + Postgres)
+![stack](https://img.shields.io/badge/Go-1.26-00ADD8) ![db](https://img.shields.io/badge/PostgreSQL-17-336791) ![pwa](https://img.shields.io/badge/PWA-iPhone%20%2F%20Android-3a99ea)
 
-## Rodar local
+---
+
+## Sumário
+
+1. [Como funciona](#como-funciona)
+2. [Rodar local com Docker](#rodar-local-com-docker)
+3. [Instalar no iPhone / Android](#instalar-no-iphone--android)
+4. [Variáveis de ambiente](#variáveis-de-ambiente)
+5. [Desenvolvimento sem Docker](#desenvolvimento-sem-docker)
+6. [Estrutura do projeto](#estrutura-do-projeto)
+7. [API](#api)
+8. [Banco de dados](#banco-de-dados)
+9. [Identidade visual](#identidade-visual)
+10. [Deploy em devservice.com.br](#deploy-em-devservicecombr)
+11. [Backup e manutenção](#backup-e-manutenção)
+12. [Problemas comuns](#problemas-comuns)
+
+---
+
+## Como funciona
+
+| Tela | O que faz |
+|---|---|
+| **Login** | Usuário e senha. Gera um token JWT válido por 30 dias, guardado no aparelho. |
+| **Início** | Abas com cada produto, número grande e botões **−** e **+** (somam a "quantidade por toque" do produto). O botão do meio lança uma quantidade de uma vez, como entrada ou saída, com observação opcional. No topo: zerar, editar e mais opções (ajustar contagem, ver histórico, mudar a ordem). No celular, deslize para os lados para trocar de produto. |
+| **Todos** | Todos os produtos em cards com − e +. Os produtos abaixo do estoque mínimo aparecem com a etiqueta **ESTOQUE BAIXO**. |
+| **+ (central)** | Cadastra produto: nome, unidade (un, pct, kg…), quantidade por toque, alerta de estoque baixo e estoque inicial. |
+| **Histórico** | Filtros por período (hoje, ontem, 7 dias, 30 dias, este mês, tudo ou datas escolhidas) e por produto. Mostra um resumo do período por produto (entradas, saídas, ajustes, saldo, estoque inicial → final) e a linha do tempo agrupada. |
+| **Opções** | Alterar a própria senha, vibração, manter a tela ligada, instruções de instalação e, para administradores, a gestão da equipe (criar usuário, redefinir senha, remover). |
+
+**Agrupamento do histórico.** Em vez de uma linha por toque:
+
+- **Automático (padrão):** toques seguidos da mesma pessoa no mesmo produto, com até 10 minutos entre eles, viram um lançamento só. Exemplo: `14:05 – 14:12 · 5KG · ▲ Entrada +12 · 85 → 97 pct · 12 lançamentos · João`.
+- **Por hora / dia / semana / mês:** soma tudo de cada produto naquele intervalo.
+- **Cada toque:** lista bruta, uma linha por movimento.
+
+**Regras de negócio**
+
+- O estoque nunca fica negativo: a API recusa a saída que deixaria o saldo abaixo de zero.
+- Todo movimento registra o usuário, a data e hora, o tipo (entrada, saída, ajuste ou zerado), a quantidade e o saldo depois do movimento.
+- "Ajustar contagem" grava a diferença como ajuste, para conferir o estoque físico sem perder o histórico.
+- Remover um produto só o arquiva. O histórico dele continua guardado.
+- Toques rápidos ficam numa fila no aparelho: a tela responde na hora e os pedidos chegam ao servidor em ordem.
+
+## Rodar local com Docker
+
+Pré-requisito: Docker Desktop (ou Docker Engine + Compose v2).
 
 ```bash
+git clone git@github.com:LuccChagas/contador-estoque.git
+cd contador-estoque
 cp .env.example .env
-# edite JWT_SECRET (openssl rand -hex 32) e ADMIN_PASSWORD
+# edite o .env: JWT_SECRET (openssl rand -hex 32) e ADMIN_PASSWORD
 docker compose up -d --build
 ```
 
-Abra http://localhost:8080 e entre com `ADMIN_USER` / `ADMIN_PASSWORD`.
-O administrador é criado só na primeira subida (banco vazio). Depois, crie a equipe em **Configurações → Equipe**.
+Abra **http://localhost:8080** e entre com `ADMIN_USER` / `ADMIN_PASSWORD` do `.env`.
 
-Para testar no celular na mesma rede: `http://IP-DO-PC:8080`.
-O atalho no iPhone com tela cheia e service worker exige HTTPS, então teste a instalação já no domínio.
-
-### Rodar sem Docker (desenvolvimento)
+- O administrador é criado só na primeira subida, com o banco vazio. Se você trocar a senha no `.env` depois, ela não muda: troque pela tela **Opções**.
+- Para abrir no celular na mesma rede Wi-Fi, use `http://IP-DO-SEU-COMPUTADOR:8080`.
+- Comandos úteis:
 
 ```bash
-docker compose up -d db
-cd backend
-JWT_SECRET=$(openssl rand -hex 32) ADMIN_PASSWORD=senha-local-123 \
-DATABASE_URL=postgres://estoque:estoque@localhost:5432/estoque?sslmode=disable \
-go run .
+docker compose logs -f app      # logs do backend
+docker compose ps               # status
+docker compose down             # para tudo (os dados ficam no volume pgdata)
+docker compose down -v          # para e APAGA o banco
 ```
 
-(para isso, exponha a porta 5432 do serviço `db` no compose)
+## Instalar no iPhone / Android
 
-## Funcionalidades
+O atalho com tela cheia exige **HTTPS**, então instale a partir do domínio publicado (em `localhost` ou pelo IP da rede ele abre como site comum).
 
-- **Início:** abas por produto, número grande, botões − e +, lançar quantidade (entrada/saída com observação), ajustar contagem, zerar. Deslize para trocar de produto.
-- **Todos:** todos os produtos com − e +; o número fica amarelo quando está abaixo do alerta mínimo.
-- **Novo produto (+ central):** nome, unidade, quantidade por toque, alerta de estoque baixo e estoque inicial.
-- **Histórico:** filtro por período (hoje, ontem, 7 dias, 30 dias, mês, tudo ou datas), por produto e agrupamento:
-  - *Automático:* toques seguidos do mesmo usuário (até 10 min entre eles) viram um lançamento só, ex. “Entrada +12 · 85 → 97”.
-  - *Por hora, dia, semana ou mês:* soma entradas, saídas e ajustes de cada produto no período.
-  - *Cada toque:* lista bruta.
-  - Resumo do período por produto: entradas, saídas, ajustes, saldo e estoque inicial → final.
-- **Configurações:** alterar senha, vibração, manter tela ativa, instruções de instalação, gestão de usuários (admin).
-- Estoque nunca fica negativo; cada movimento guarda quem fez e quando. Remover um produto só o arquiva (histórico fica).
+**iPhone:** abra o endereço no **Safari** → botão **Compartilhar** → **Adicionar à Tela de Início** → **Adicionar**.
+**Android:** abra no **Chrome** → menu ⋮ → **Instalar app**.
+
+O app guarda a "casca" (HTML, CSS, JS, fonte e ícones) em cache para abrir rápido. Os números sempre vêm do servidor.
+
+## Variáveis de ambiente
+
+| Variável | Obrigatória | Padrão | Descrição |
+|---|---|---|---|
+| `JWT_SECRET` | sim | — | Segredo para assinar os tokens. Mínimo de 32 caracteres. Se mudar, todos precisam entrar de novo. |
+| `ADMIN_PASSWORD` | sim, na 1ª subida | — | Senha do primeiro administrador (mínimo de 8 caracteres). |
+| `ADMIN_USER` | não | `admin` | Login do primeiro administrador. |
+| `POSTGRES_PASSWORD` | não | `estoque` | Senha do Postgres. Use uma senha forte em produção. |
+| `APP_PORT` | não | `8080` | Porta publicada no host. |
+| `DATABASE_URL` | não | (compose monta) | String de conexão, se for usar outro Postgres. |
+| `TZ_APP` | não | `America/Sao_Paulo` | Fuso usado para agrupar o histórico por hora, dia, semana e mês. |
+| `WEB_DIR` | não | `/app/web` | Pasta do frontend servida pelo Go. |
+
+## Desenvolvimento sem Docker
+
+```bash
+# Postgres no Docker, expondo a porta
+docker run -d --name estoque-db -p 5432:5432 \
+  -e POSTGRES_DB=estoque -e POSTGRES_USER=estoque -e POSTGRES_PASSWORD=estoque postgres:17-alpine
+
+cd backend
+JWT_SECRET=$(openssl rand -hex 32) ADMIN_PASSWORD=senha-local-123 WEB_DIR=../web go run .
+```
+
+O frontend é HTML, CSS e JS puros, sem build: edite `web/` e recarregue a página. As migrações SQL em `backend/migrations/` rodam sozinhas ao iniciar.
+
+## Estrutura do projeto
+
+```
+.
+├── backend/                 # API em Go (net/http, sem framework)
+│   ├── main.go              # configuração, rotas, servidor
+│   ├── auth.go              # login, JWT, bcrypt, limite de tentativas
+│   ├── products.go          # produtos e movimentos (entrada/saída/ajuste/zerar)
+│   ├── history.go           # filtros e agrupamento do histórico
+│   ├── users.go             # gestão da equipe (admin)
+│   ├── db.go                # conexão, migrações embutidas, admin inicial
+│   ├── httpx.go             # helpers HTTP, cabeçalhos de segurança, arquivos estáticos
+│   └── migrations/001_init.sql
+├── web/                     # PWA (servido pelo próprio Go)
+│   ├── index.html
+│   ├── app.css              # identidade visual Refrigério
+│   ├── app.js               # telas, fila de toques, histórico
+│   ├── sw.js                # service worker (cache da casca)
+│   ├── manifest.webmanifest
+│   ├── fonts/               # Archivo (variável, licença OFL)
+│   └── icons/
+├── Dockerfile               # build multi-stage, imagem final Alpine sem root
+├── docker-compose.yml       # app + Postgres
+└── .env.example
+```
 
 ## API
 
-Todas as rotas (menos login e health) exigem `Authorization: Bearer <token>`.
+Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Bearer <token>`. As respostas são JSON, e os erros vêm como `{"error": "mensagem"}`.
 
-| Método | Rota | Descrição |
-|---|---|---|
-| POST | `/api/auth/login` | `{username, password}` → `{token, user}` (token vale 30 dias) |
-| GET | `/api/me` | usuário logado |
-| PUT | `/api/me/password` | `{current, new}` |
-| GET/POST | `/api/products` | listar / criar `{name, unit, step, min_alert, quantity}` |
-| PUT/DELETE | `/api/products/{id}` | editar / arquivar |
-| POST | `/api/products/{id}/move` | `{kind: in\|out\|set\|reset, amount, note}` |
-| POST | `/api/products/reorder` | `{ids: [...]}` |
-| GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products` (ids separados por vírgula), `group` (auto, hour, day, week, month, none) |
-| GET/POST | `/api/users` | admin: listar / criar |
-| PUT | `/api/users/{id}/password` | admin: redefinir senha |
-| DELETE | `/api/users/{id}` | admin: remover |
+| Método | Rota | Corpo / parâmetros | Descrição |
+|---|---|---|---|
+| GET | `/api/health` | — | Verificação de saúde |
+| POST | `/api/auth/login` | `{username, password}` | Retorna `{token, expires_at, user}`. Bloqueia o IP por 10 min após 8 erros. |
+| GET | `/api/me` | — | Usuário logado |
+| PUT | `/api/me/password` | `{current, new}` | Troca a própria senha |
+| GET | `/api/products` | — | Produtos ativos, em ordem |
+| POST | `/api/products` | `{name, unit?, step?, min_alert?, quantity?}` | Cria um produto (`quantity` = estoque inicial) |
+| PUT | `/api/products/{id}` | `{name?, unit?, step?, min_alert?, clear_min_alert?}` | Edita um produto |
+| DELETE | `/api/products/{id}` | — | Arquiva um produto |
+| POST | `/api/products/reorder` | `{ids: [3,1,2]}` | Muda a ordem das abas |
+| POST | `/api/products/{id}/move` | `{kind, amount?, note?}` | `kind`: `in`, `out` (amount 0 = passo do produto), `set` (amount = valor final) ou `reset` |
+| GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products=1,2`, `group=auto\|hour\|day\|week\|month\|none` | `{groups, totals, truncated}` |
+| GET | `/api/users` | — | Admin: lista a equipe |
+| POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário |
+| PUT | `/api/users/{id}/password` | `{password}` | Admin: redefine a senha |
+| DELETE | `/api/users/{id}` | — | Admin: remove um usuário (o acesso cai na hora) |
+
+Exemplo:
+
+```bash
+TOKEN=$(curl -s localhost:8080/api/auth/login -d '{"username":"admin","password":"..."}' | jq -r .token)
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/products/1/move -d '{"kind":"in","amount":20,"note":"chegada do fornecedor"}'
+curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/history?from=2026-12-01&to=2026-12-31&group=day"
+```
+
+## Banco de dados
+
+- `users`: login, nome, hash bcrypt e se é administrador.
+- `products`: nome, unidade, quantidade atual, passo, alerta mínimo, ordem e se está arquivado.
+- `movements`: uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
+
+Para criar uma nova migração, adicione `backend/migrations/002_algo.sql`. Ela roda uma vez e fica registrada em `schema_migrations`.
 
 ## Identidade visual
 
-As cores ficam no topo de `web/app.css` (`--brand`, `--accent`, ...). Troque ali para aplicar o guia da marca.
+O app segue o guia da Refrigério: só azuis e branco (marinho `#032146` como fundo, céu `#3a99ea` nos botões principais), tipografia **Archivo** (títulos em peso 800, expandidos e em caixa alta; rótulos em caixa alta com espaçamento largo), cantos vivos com chanfro no canto superior direito, etiquetas em paralelogramo e montanha low-poly facetada como detalhe. Não usa sombra, degradê nem formas arredondadas.
 
-## Deploy (devservice.com.br)
+- Entradas aparecem em azul-céu com ▲, saídas em gelo com ▼ e ajustes em azul-claro. Não há verde nem vermelho.
+- As cores ficam no topo de `web/app.css`.
+- **Logo:** só sobre fundo branco, com margem livre de 1/4 da largura. Para ativar, coloque o arquivo oficial em `web/brand/logo.png` e troque o texto `Refrigério` (`.wordmark`) em `web/index.html` por `<img src="/brand/logo.png" alt="Refrigério">`.
 
-A imagem é única (Go serve a API e o frontend). Em Coolify/Traefik: aponte o subdomínio para a porta 8080 do serviço `app`,
-defina `JWT_SECRET`, `ADMIN_PASSWORD` e `POSTGRES_PASSWORD` fortes e mantenha HTTPS (necessário para o PWA no iPhone).
+## Deploy em devservice.com.br
+
+A imagem é única: o Go serve a API e o frontend na porta 8080.
+
+1. Crie o subdomínio (ex.: `estoque.devservice.com.br`) apontando para o servidor.
+2. No Coolify, crie um recurso **Docker Compose** a partir deste repositório.
+3. Defina `JWT_SECRET`, `ADMIN_PASSWORD` e `POSTGRES_PASSWORD` fortes nas variáveis do recurso.
+4. Aponte o domínio para o serviço `app`, porta `8080`, com HTTPS ativo (obrigatório para instalar no iPhone).
+5. Remova o mapeamento `ports:` do serviço `app` se o proxy acessar pela rede interna.
+
+O backend lê o IP real do `X-Forwarded-For` para o limite de tentativas de login.
+
+## Backup e manutenção
+
+```bash
+# backup
+docker compose exec -T db pg_dump -U estoque estoque | gzip > backup-$(date +%F).sql.gz
+# restaurar
+gunzip -c backup-2026-12-16.sql.gz | docker compose exec -T db psql -U estoque estoque
+```
+
+## Problemas comuns
+
+| Sintoma | Causa / solução |
+|---|---|
+| `defina JWT_SECRET no .env` | Falta o `.env`. Rode `cp .env.example .env` e preencha. |
+| `JWT_SECRET precisa ter pelo menos 32 caracteres` | Gere com `openssl rand -hex 32`. |
+| A senha do admin no `.env` não funciona | O admin só é criado com o banco vazio. Use a senha da primeira subida, ou rode `docker compose down -v` para recomeçar do zero (apaga os dados). |
+| A porta 8080 está ocupada | Troque `APP_PORT` no `.env`. |
+| No iPhone ele não vira app | Precisa de HTTPS e do Safari. |
+| "Sessão expirada" | O token durou 30 dias ou o `JWT_SECRET` mudou. Entre de novo. |
