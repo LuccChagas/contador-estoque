@@ -59,10 +59,11 @@ func staticHandler(dir string) http.Handler {
 			r.URL.Path = "/"
 		}
 		switch {
-		case r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html") || strings.HasSuffix(r.URL.Path, "sw.js"):
-			w.Header().Set("Cache-Control", "no-cache")
+		case strings.HasPrefix(r.URL.Path, "/fonts/") || strings.HasPrefix(r.URL.Path, "/icons/"):
+			w.Header().Set("Cache-Control", "public, max-age=604800")
 		default:
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+			// HTML, JS, CSS e manifest: o navegador sempre confere se há versão nova (304 quando não mudou)
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 		fs.ServeHTTP(w, r)
 	})
