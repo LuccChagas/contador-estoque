@@ -93,7 +93,9 @@ func (a *App) routes(webDir string) http.Handler {
 	mux.Handle("GET /api/products", auth(a.handleListProducts))
 	mux.Handle("POST /api/products", auth(a.handleCreateProduct))
 	mux.Handle("PUT /api/products/{id}", auth(a.handleUpdateProduct))
-	mux.Handle("DELETE /api/products/{id}", auth(a.handleArchiveProduct))
+	mux.Handle("DELETE /api/products/{id}", admin(a.handleArchiveProduct))
+	mux.Handle("GET /api/products/archived", admin(a.handleListArchived))
+	mux.Handle("POST /api/products/{id}/restore", admin(a.handleRestoreProduct))
 	mux.Handle("POST /api/products/reorder", auth(a.handleReorderProducts))
 	mux.Handle("POST /api/products/{id}/move", auth(a.handleMove))
 
@@ -102,6 +104,7 @@ func (a *App) routes(webDir string) http.Handler {
 	mux.Handle("GET /api/users", admin(a.handleListUsers))
 	mux.Handle("POST /api/users", admin(a.handleCreateUser))
 	mux.Handle("DELETE /api/users/{id}", admin(a.handleDeleteUser))
+	mux.Handle("POST /api/users/{id}/reactivate", admin(a.handleReactivateUser))
 	mux.Handle("PUT /api/users/{id}/password", admin(a.handleResetUserPassword))
 
 	mux.Handle("/", staticHandler(webDir))

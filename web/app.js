@@ -196,7 +196,13 @@ $("#login-form").addEventListener("submit", async (e) => {
 /* ---------------- Produtos ---------------- */
 
 async function loadProducts() {
-  state.products = await api("GET", "/products");
+  try {
+    state.products = await api("GET", "/products");
+    state.loadError = null;
+  } catch (e) {
+    state.loadError = e.message;
+    throw e;
+  }
   if (!state.products.find((p) => p.id === state.currentId)) {
     state.currentId = state.products[0] ? state.products[0].id : null;
     store.set("currentId", state.currentId);
@@ -274,10 +280,10 @@ function productForm(p) {
       <button class="btn" value="cancel">Cancelar</button>
       <button class="btn primary" value="save">${isNew ? "Cadastrar" : "Salvar"}</button>
     </div>
-    ${isNew ? "" : `<button class="btn danger block" value="archive">Remover produto</button>`}
+    ${isNew || !(state.user && state.user.is_admin) ? "" : `<button class="btn danger block" value="archive">Remover produto</button>`}
   `, async (action, fd) => {
     if (action === "archive") {
-      const ok = await confirmModal("Remover produto?", `“${p.name}” sai da lista. O histórico dele continua guardado.`, "Remover", true);
+      const ok = await confirmModal("Remover produto?", `“${p.name}” sai da lista de todos. Nada é apagado: o histórico continua guardado e dá para restaurar em Opções → Produtos removidos.`, "Remover", true);
       if (!ok) return;
       await api("DELETE", `/products/${p.id}`);
       toast("Produto removido");
@@ -396,6 +402,12 @@ function render() {
 }
 
 function emptyState() {
+  if (state.loadError) {
+    return `<div class="empty">
+    <p>Não foi possível carregar os produtos: ${esc(state.loadError)}</p>
+    <button class="btn primary" data-action="reload">Tentar de novo</button>
+  </div>`;
+  }
   return `<div class="empty">
     <p>Nenhum produto cadastrado ainda.</p>
     <button class="btn primary" data-action="new-product">${icon("plus")} Cadastrar produto</button>
@@ -715,7 +727,7 @@ async function renderConfig() {
       <div class="group">
         <div class="item"><span class="grow">${esc(u.name || u.username)}</span><span class="value">${esc(u.username)}${u.is_admin ? ' <span class="tag">admin</span>' : ""}</span></div>
         <button class="item" data-cfg="password"><span class="grow">Alterar senha</span>${icon("chev", "chev")}</button>
-        <button class="item" data-cfg="logout"><span class="grow c-out">Sair</span></button>
+        <button class="item" data-action="logout">${icon("exit")}<span class="grow">Sair da conta</span></button>
       </div>
 
       <div class="group-label">Uso</div>
@@ -739,9 +751,26 @@ async function renderConfig() {
       ${u.is_admin ? `
       <div class="group-label">Equipe</div>
       <div class="group" id="users-box"><div class="item muted">Carregando…</div></div>
-      <button class="btn block" data-cfg="add-user">${icon("plus")} Adicionar usuário</button>` : ""}
+      <button class="btn block" data-cfg="add-user">${icon("plus")} Adicionar usuário</button>
+      <div class="group-label">Produtos removidos</div>
+      <div class="group" id="archived-box"><div class="item muted">Carregando…</div></div>
+      <p class="group-hint">Produtos removidos somem da contagem, mas o histórico deles fica guardado para sempre.</p>` : ""}
     </div>`;
-  if (u.is_admin) loadUsers();
+  if (u.is_admin) { loadUsers(); loadArchived(); }
+}
+
+async function loadArchived() {
+  const box = $("#archived-box");
+  try {
+    const list = await api("GET", "/products/archived");
+    box.innerHTML = list.length ? list.map((p) => `
+      <div class="user-row">
+        <div class="grow"><div>${esc(p.name)}</div><div class="muted">${n(p.quantity)} ${esc(p.unit)}${p.archived_by ? " · removido por " + esc(p.archived_by) : ""}</div></div>
+        <button class="btn small" data-restore="${p.id}">Restaurar</button>
+      </div>`).join("") : `<div class="item muted">Nenhum produto removido.</div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="item error">${esc(e.message)}</div>`;
+  }
 }
 
 async function loadUsers() {
@@ -750,9 +779,9 @@ async function loadUsers() {
     const users = await api("GET", "/users");
     box.innerHTML = users.map((x) => `
       <div class="user-row">
-        <div class="grow"><div>${esc(x.name || x.username)} ${x.is_admin ? '<span class="tag">admin</span>' : ""}</div><div class="muted">${esc(x.username)}${x.must_change_password ? " · aguardando 1º acesso" : ""}</div></div>
-        <button class="btn small" data-user-pass="${x.id}">Senha</button>
-        ${x.id !== state.user.id ? `<button class="btn small danger" data-user-del="${x.id}" data-name="${esc(x.username)}">Remover</button>` : ""}
+        <div class="grow"><div>${esc(x.name || x.username)} ${x.is_admin ? '<span class="tag">admin</span>' : ""}</div><div class="muted">${esc(x.username)}${!x.active ? " · desativado" : x.must_change_password ? " · aguardando 1º acesso" : ""}</div></div>
+        ${!x.active ? `<button class="btn small" data-user-on="${x.id}">Reativar</button>`
+          : `<button class="btn small" data-user-pass="${x.id}">Senha</button>${x.id !== state.user.id ? `<button class="btn small danger" data-user-del="${x.id}" data-name="${esc(x.username)}">Desativar</button>` : ""}`}
       </div>`).join("");
   } catch (e) {
     box.innerHTML = `<div class="item error">${esc(e.message)}</div>`;
@@ -769,7 +798,7 @@ $("#view-config").addEventListener("change", (e) => {
 });
 
 $("#view-config").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-cfg], [data-user-pass], [data-user-del]");
+  const b = e.target.closest("[data-cfg], [data-user-pass], [data-user-del], [data-user-on], [data-restore]");
   if (!b) return;
   if (b.dataset.cfg === "logout") {
     if (await confirmModal("Sair da conta?", "Você vai precisar entrar de novo neste aparelho.", "Sair", true)) logout();
@@ -813,16 +842,31 @@ $("#view-config").addEventListener("click", async (e) => {
     });
   }
   if (b.dataset.userDel) {
-    if (await confirmModal("Remover usuário?", `“${b.dataset.name}” perde o acesso na hora. O histórico dele continua.`, "Remover", true)) {
-      try { await api("DELETE", `/users/${b.dataset.userDel}`); toast("Usuário removido"); loadUsers(); } catch (err) { toast(err.message, true); }
+    if (await confirmModal("Desativar usuário?", `“${b.dataset.name}” perde o acesso na hora. O nome continua no histórico e dá para reativar depois.`, "Desativar", true)) {
+      try { await api("DELETE", `/users/${b.dataset.userDel}`); toast("Usuário desativado"); loadUsers(); } catch (err) { toast(err.message, true); }
     }
+  }
+  if (b.dataset.userOn) {
+    try { await api("POST", `/users/${b.dataset.userOn}/reactivate`); toast("Usuário reativado"); loadUsers(); } catch (err) { toast(err.message, true); }
+  }
+  if (b.dataset.restore) {
+    try {
+      await api("POST", `/products/${b.dataset.restore}/restore`);
+      await loadProducts();
+      toast("Produto restaurado");
+      loadArchived();
+    } catch (err) { toast(err.message, true); }
   }
 });
 
 /* ---------------- Inicialização ---------------- */
 
-document.addEventListener("click", (e) => {
+document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-action='new-product']")) productForm(null);
+  if (e.target.closest("[data-action='reload']")) { try { await loadProducts(); } catch (err) { toast(err.message, true); } render(); }
+  if (e.target.closest("[data-action='logout']")) {
+    if (await confirmModal("Sair da conta?", "Você vai precisar entrar de novo neste aparelho.", "Sair", true)) logout();
+  }
 });
 
 window.addEventListener("hashchange", render);

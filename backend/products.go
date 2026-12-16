@@ -172,14 +172,14 @@ func (a *App) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, p)
 }
 
-// handleArchiveProduct esconde o produto mas preserva o histórico.
+// handleArchiveProduct (só admin) esconde o produto. Nada é apagado: o histórico continua.
 func (a *App) handleArchiveProduct(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		writeErr(w, 400, "id inválido")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE products SET archived=TRUE, updated_at=now() WHERE id=$1 AND NOT archived`, id)
+	tag, err := a.db.Exec(r.Context(), `UPDATE products SET archived=TRUE, archived_at=now(), archived_by=$2, updated_at=now() WHERE id=$1 AND NOT archived`, id, userFrom(r).ID)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -189,6 +189,56 @@ func (a *App) handleArchiveProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+type ArchivedProduct struct {
+	Product
+	ArchivedAt *time.Time `json:"archived_at"`
+	ArchivedBy string     `json:"archived_by"`
+}
+
+func (a *App) handleListArchived(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.Query(r.Context(), `
+		SELECT p.id, p.name, p.unit, p.quantity, p.step, p.min_alert, p.position, p.updated_at, p.archived_at,
+		       COALESCE(NULLIF(u.name,''), u.username, '')
+		FROM products p LEFT JOIN users u ON u.id = p.archived_by
+		WHERE p.archived ORDER BY p.archived_at DESC NULLS LAST, p.id`)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	defer rows.Close()
+	list := []ArchivedProduct{}
+	for rows.Next() {
+		var p ArchivedProduct
+		if err := rows.Scan(&p.ID, &p.Name, &p.Unit, &p.Quantity, &p.Step, &p.MinAlert, &p.Position, &p.UpdatedAt, &p.ArchivedAt, &p.ArchivedBy); err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+		list = append(list, p)
+	}
+	writeJSON(w, 200, list)
+}
+
+func (a *App) handleRestoreProduct(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 400, "id inválido")
+		return
+	}
+	p, err := scanProduct(a.db.QueryRow(r.Context(), `
+		UPDATE products SET archived=FALSE, archived_at=NULL, archived_by=NULL, updated_at=now(),
+			position = COALESCE((SELECT max(position)+1 FROM products WHERE NOT archived), 0)
+		WHERE id=$1 AND archived RETURNING `+productCols, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeErr(w, 404, "produto não encontrado")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	writeJSON(w, 200, p)
 }
 
 func (a *App) handleReorderProducts(w http.ResponseWriter, r *http.Request) {

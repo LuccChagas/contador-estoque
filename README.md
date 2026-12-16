@@ -34,7 +34,7 @@ No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem an
 | **Todos** | Todos os produtos em cards com − e +. Os produtos abaixo do estoque mínimo aparecem com a etiqueta **ESTOQUE BAIXO**. |
 | **+ (central)** | Cadastra produto: nome, unidade (un, pct, kg…), quantidade por toque, alerta de estoque baixo e estoque inicial. |
 | **Histórico** | Filtros por período (hoje, ontem, 7 dias, 30 dias, este mês, tudo ou datas escolhidas) e por produto. Mostra um resumo do período por produto (entradas, saídas, ajustes, saldo, estoque inicial → final) e a linha do tempo agrupada. |
-| **Opções** | Alterar a própria senha, vibração, manter a tela ligada, instruções de instalação e, para administradores, a gestão da equipe (criar usuário, redefinir senha, remover). |
+| **Opções** | Sair da conta (também no menu lateral no PC), alterar a própria senha, vibração, manter a tela ligada, instruções de instalação e, para administradores, a gestão da equipe (criar usuário, redefinir senha, remover). |
 
 **Agrupamento do histórico.** Em vez de uma linha por toque:
 
@@ -47,7 +47,9 @@ No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem an
 - O estoque nunca fica negativo: a API recusa a saída que deixaria o saldo abaixo de zero.
 - Todo movimento registra o usuário, a data e hora, o tipo (entrada, saída, ajuste ou zerado), a quantidade e o saldo depois do movimento.
 - "Ajustar contagem" grava a diferença como ajuste, para conferir o estoque físico sem perder o histórico.
-- Remover um produto só o arquiva. O histórico dele continua guardado.
+- **Nada com histórico é apagado.** Remover produto (só administradores) é *soft delete*: ele sai da contagem, o histórico fica e dá para restaurar em **Opções → Produtos removidos**. Usuários também são só desativados, e o nome continua no histórico.
+- A tabela `movements` tem um gatilho no Postgres que bloqueia UPDATE e DELETE, e as chaves estrangeiras são `ON DELETE RESTRICT`. Nem um comando manual no banco apaga o histórico sem antes remover essas proteções.
+- Qualquer usuário pode cadastrar e editar produtos (nome, unidade, quantidade por toque, alerta mínimo). Só administradores removem produtos e gerenciam a equipe.
 - Toques rápidos ficam numa fila no aparelho: a tela responde na hora e os pedidos chegam ao servidor em ordem.
 
 ## Rodar local com Docker
@@ -150,14 +152,17 @@ Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Be
 | GET | `/api/products` | — | Produtos ativos, em ordem |
 | POST | `/api/products` | `{name, unit?, step?, min_alert?, quantity?}` | Cria um produto (`quantity` = estoque inicial) |
 | PUT | `/api/products/{id}` | `{name?, unit?, step?, min_alert?, clear_min_alert?}` | Edita um produto |
-| DELETE | `/api/products/{id}` | — | Arquiva um produto |
+| DELETE | `/api/products/{id}` | — | Admin: arquiva o produto (soft delete) |
+| GET | `/api/products/archived` | — | Admin: produtos removidos |
+| POST | `/api/products/{id}/restore` | — | Admin: restaura um produto removido |
 | POST | `/api/products/reorder` | `{ids: [3,1,2]}` | Muda a ordem das abas |
 | POST | `/api/products/{id}/move` | `{kind, amount?, note?}` | `kind`: `in`, `out` (amount 0 = passo do produto), `set` (amount = valor final) ou `reset` |
 | GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products=1,2`, `group=auto\|hour\|day\|week\|month\|none` | `{groups, totals, truncated}` |
 | GET | `/api/users` | — | Admin: lista a equipe |
 | POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário com senha provisória |
 | PUT | `/api/users/{id}/password` | `{password}` | Admin: redefine para uma senha provisória (troca obrigatória no próximo login) |
-| DELETE | `/api/users/{id}` | — | Admin: remove um usuário (o acesso cai na hora) |
+| DELETE | `/api/users/{id}` | — | Admin: desativa o usuário (o acesso cai na hora, o histórico fica) |
+| POST | `/api/users/{id}/reactivate` | — | Admin: reativa um usuário |
 
 Exemplo:
 
@@ -171,7 +176,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/history?from=2026-
 
 - `users`: login, nome, hash bcrypt, se é administrador e `must_change_password` (senha provisória).
 - `products`: nome, unidade, quantidade atual, passo, alerta mínimo, ordem e se está arquivado.
-- `movements`: uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
+- `movements` (imutável): uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
 
 Para criar uma nova migração, adicione `backend/migrations/002_algo.sql`. Ela roda uma vez e fica registrada em `schema_migrations`.
 

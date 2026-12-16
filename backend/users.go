@@ -13,11 +13,12 @@ var usernameRe = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 
 type UserRow struct {
 	User
+	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, must_change_password, created_at FROM users ORDER BY username`)
+	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, must_change_password, active, created_at FROM users ORDER BY active DESC, username`)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -26,7 +27,7 @@ func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	list := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.Active, &u.CreatedAt); err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
@@ -61,8 +62,8 @@ func (a *App) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	err := a.db.QueryRow(r.Context(), `
 		INSERT INTO users (username, name, password_hash, is_admin, must_change_password) VALUES ($1,$2,$3,$4,TRUE)
 		ON CONFLICT (username) DO NOTHING
-		RETURNING id, username, name, is_admin, must_change_password, created_at`, in.Username, in.Name, string(hash), in.IsAdmin).
-		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.CreatedAt)
+		RETURNING id, username, name, is_admin, must_change_password, active, created_at`, in.Username, in.Name, string(hash), in.IsAdmin).
+		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &u.Active, &u.CreatedAt)
 	if err != nil {
 		writeErr(w, 409, "usuário já existe")
 		return
@@ -80,7 +81,8 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "você não pode remover a si mesmo")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `DELETE FROM users WHERE id=$1`, id)
+	// Desativa em vez de apagar: o nome continua aparecendo no histórico.
+	tag, err := a.db.Exec(r.Context(), `UPDATE users SET active=FALSE WHERE id=$1 AND active`, id)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -112,6 +114,24 @@ func (a *App) handleResetUserPassword(w http.ResponseWriter, r *http.Request) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	tag, err := a.db.Exec(r.Context(), `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2`, string(hash), id)
 	if err != nil || tag.RowsAffected() == 0 {
+		writeErr(w, 404, "usuário não encontrado")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (a *App) handleReactivateUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 400, "id inválido")
+		return
+	}
+	tag, err := a.db.Exec(r.Context(), `UPDATE users SET active=TRUE WHERE id=$1 AND NOT active`, id)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if tag.RowsAffected() == 0 {
 		writeErr(w, 404, "usuário não encontrado")
 		return
 	}

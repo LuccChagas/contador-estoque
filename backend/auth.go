@@ -92,7 +92,7 @@ func (a *App) requireAdmin(next http.Handler) http.HandlerFunc {
 
 func (a *App) userByUsername(ctx context.Context, username string) (User, error) {
 	var u User
-	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin, must_change_password FROM users WHERE username=$1`, username).
+	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin, must_change_password FROM users WHERE username=$1 AND active`, username).
 		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword)
 	return u, err
 }
@@ -115,7 +115,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var u User
 	var hash string
-	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, must_change_password, password_hash FROM users WHERE username=$1`, in.Username).
+	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, must_change_password, password_hash FROM users WHERE username=$1 AND active`, in.Username).
 		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// compara contra um hash fixo para não revelar se o usuário existe pelo tempo de resposta

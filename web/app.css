@@ -296,3 +296,11 @@ dialog::backdrop { background: #021229cc; }
   .login-card { margin: auto; }
 }
 .login-card p.muted { margin: 0; font-size: 14px; line-height: 1.5; }
+.side-logout { display: none; }
+.logout-big { margin-top: 24px; }
+@media (min-width: 900px) {
+  .side-logout { display: flex; gap: 12px; align-items: center; padding: 13px 16px; margin: 0 12px; color: var(--muted); font-size: 12px;
+    text-transform: uppercase; letter-spacing: .08em; font-weight: 600; order: 9; margin-top: auto; }
+  .side-logout:hover { color: var(--branco); }
+  .sidenav .side-mountain { margin-top: 0; }
+}
