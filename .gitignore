@@ -2,3 +2,4 @@
 /backend/estoque
 *.exe
 .DS_Store
+backup-*.sql.gz
