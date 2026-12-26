@@ -870,11 +870,15 @@ async function renderConfig() {
       <div class="group-label">Equipe</div>
       <div class="group" id="users-box"><div class="item muted">Carregando…</div></div>
       <button class="btn block" data-cfg="add-user">${icon("plus")} Adicionar usuário</button>
+      <div class="group-label">Integrações</div>
+      <div class="group" id="integrations-box"><div class="item muted">Carregando…</div></div>
+      <p class="group-hint">Cada sistema usa uma chave própria e aparece com o nome dele no histórico. No Claude não precisa de chave: adicione o endereço como conector e entre com seu usuário do estoque.</p>
+      <button class="btn block" data-cfg="add-integration">${icon("plus")} Criar chave de integração</button>
       <div class="group-label">Produtos removidos</div>
       <div class="group" id="archived-box"><div class="item muted">Carregando…</div></div>
       <p class="group-hint">Produtos removidos somem da contagem, mas o histórico deles fica guardado para sempre.</p>` : ""}
     </div>`;
-  if (u.is_admin) { loadUsers(); loadArchived(); }
+  if (u.is_admin) { loadUsers(); loadIntegrations(); loadArchived(); }
 }
 
 async function loadArchived() {
@@ -889,6 +893,67 @@ async function loadArchived() {
   } catch (e) {
     box.innerHTML = `<div class="item error">${esc(e.message)}</div>`;
   }
+}
+
+const LEVEL_LABELS = { leitura: "Só consulta", operacao: "Consulta e movimenta", admin: "Acesso total" };
+
+function usedAt(v) {
+  return v ? "último uso " + new Date(v).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "nunca usada";
+}
+
+async function loadIntegrations() {
+  const box = $("#integrations-box");
+  try {
+    const d = await api("GET", "/integrations");
+    const active = d.keys.filter((k) => !k.revoked_at);
+    box.innerHTML = `
+      <div class="user-row">
+        <div class="grow"><div>Endereço do MCP</div><div class="muted break">${esc(d.mcp_url)}</div></div>
+        <button class="btn small" data-copy="${esc(d.mcp_url)}">Copiar</button>
+      </div>` + active.map((k) => `
+      <div class="user-row">
+        <div class="grow"><div>${esc(k.name)}</div><div class="muted">${LEVEL_LABELS[k.level]} · final ${esc(k.key_hint)} · ${usedAt(k.last_used_at)}</div></div>
+        <button class="btn small danger" data-key-del="${k.id}" data-name="${esc(k.name)}">Revogar</button>
+      </div>`).join("") + d.connections.map((c) => `
+      <div class="user-row">
+        <div class="grow"><div>${esc(c.client)} <span class="tag">${esc(c.user)}</span></div><div class="muted">${LEVEL_LABELS[c.level]} · ${usedAt(c.last_used_at)}</div></div>
+        <button class="btn small danger" data-conn-del="${c.id}" data-name="${esc(c.client)}">Desconectar</button>
+      </div>`).join("");
+  } catch (e) {
+    box.innerHTML = `<div class="item error">${esc(e.message)}</div>`;
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copiado");
+  } catch {
+    toast("Não deu para copiar, selecione o texto", true);
+  }
+}
+
+function integrationForm() {
+  openModal(`
+    <h2>Nova integração</h2>
+    <label>Nome do sistema<input name="name" maxlength="40" required placeholder="Ex.: Pedidos"></label>
+    <label>O que ele pode fazer<select name="level">
+      <option value="leitura">Só consultar</option>
+      <option value="operacao" selected>Consultar e movimentar</option>
+      <option value="admin">Tudo, inclusive remover produtos</option>
+    </select></label>
+    <div class="modal-actions"><button class="btn" value="cancel">Cancelar</button><button class="btn primary" value="ok">Criar chave</button></div>`,
+  async (a, fd) => {
+    const r = await api("POST", "/integrations", { name: fd.get("name"), level: fd.get("level") });
+    loadIntegrations();
+    // abre depois que o modal atual fechar
+    setTimeout(() => openModal(`
+      <h2>Chave criada</h2>
+      <p class="muted">Copie agora: por segurança, ela não aparece de novo.</p>
+      <label>Chave de ${esc(r.integration.name)}<input name="key" readonly value="${esc(r.key)}"></label>
+      <div class="modal-actions"><button class="btn" value="cancel">Fechar</button><button class="btn primary" value="copy">Copiar</button></div>`,
+    async () => { await copyText(r.key); return false; }));
+  });
 }
 
 async function loadUsers() {
@@ -916,7 +981,7 @@ $("#view-config").addEventListener("change", (e) => {
 });
 
 $("#view-config").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-cfg], [data-user-pass], [data-user-del], [data-user-on], [data-restore]");
+  const b = e.target.closest("[data-cfg], [data-user-pass], [data-user-del], [data-user-on], [data-restore], [data-copy], [data-key-del], [data-conn-del]");
   if (!b) return;
   if (b.dataset.cfg === "logout") {
     if (await confirmModal("Sair da conta?", "Você vai precisar entrar de novo neste aparelho.", "Sair", true)) logout();
@@ -947,6 +1012,14 @@ $("#view-config").addEventListener("click", async (e) => {
       toast("Usuário criado");
       loadUsers();
     });
+  }
+  if (b.dataset.cfg === "add-integration") integrationForm();
+  if (b.dataset.copy) copyText(b.dataset.copy);
+  if (b.dataset.keyDel || b.dataset.connDel) {
+    const isKey = !!b.dataset.keyDel;
+    if (await confirmModal(isKey ? "Revogar chave?" : "Desconectar?", `“${b.dataset.name}” perde o acesso ao estoque na hora. O que já foi registrado continua no histórico.`, isKey ? "Revogar" : "Desconectar", true)) {
+      try { await api("DELETE", isKey ? `/integrations/${b.dataset.keyDel}` : `/integrations/connections/${b.dataset.connDel}`); toast("Acesso encerrado"); loadIntegrations(); } catch (err) { toast(err.message, true); }
+    }
   }
   if (b.dataset.userPass) {
     openModal(`

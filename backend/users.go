@@ -18,7 +18,7 @@ type UserRow struct {
 }
 
 func (a *App) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, must_change_password, active, created_at FROM users ORDER BY active DESC, username`)
+	rows, err := a.db.Query(r.Context(), `SELECT id, username, name, is_admin, must_change_password, active, created_at FROM users WHERE NOT is_service ORDER BY active DESC, username`)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -82,7 +82,7 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Desativa em vez de apagar: o nome continua aparecendo no histórico.
-	tag, err := a.execAs(r, `UPDATE users SET active=FALSE WHERE id=$1 AND active`, id)
+	tag, err := a.execAs(r, `UPDATE users SET active=FALSE WHERE id=$1 AND active AND NOT is_service`, id)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -112,7 +112,7 @@ func (a *App) handleResetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
-	tag, err := a.execAs(r, `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2`, string(hash), id)
+	tag, err := a.execAs(r, `UPDATE users SET password_hash=$1, must_change_password=TRUE WHERE id=$2 AND NOT is_service`, string(hash), id)
 	if err != nil || tag.RowsAffected() == 0 {
 		writeErr(w, 404, "usuário não encontrado")
 		return
@@ -126,7 +126,7 @@ func (a *App) handleReactivateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "id inválido")
 		return
 	}
-	tag, err := a.execAs(r, `UPDATE users SET active=TRUE WHERE id=$1 AND NOT active`, id)
+	tag, err := a.execAs(r, `UPDATE users SET active=TRUE WHERE id=$1 AND NOT active AND NOT is_service`, id)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return

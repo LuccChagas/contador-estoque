@@ -26,6 +26,7 @@ services:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD no .env}
       TZ_APP: America/Sao_Paulo
+      PUBLIC_URL: ${PUBLIC_URL:-}
     ports:
       - "${APP_PORT:-8080}:8080"
 

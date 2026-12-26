@@ -16,11 +16,12 @@ No iPhone ele vira um "app" na Tela de Início, abre em tela cheia e não tem an
 5. [Desenvolvimento sem Docker](#desenvolvimento-sem-docker)
 6. [Estrutura do projeto](#estrutura-do-projeto)
 7. [API](#api)
-8. [Banco de dados](#banco-de-dados)
-9. [Identidade visual](#identidade-visual)
-10. [Deploy em devservice.com.br](#deploy-em-devservicecombr)
-11. [Backup e manutenção](#backup-e-manutenção)
-12. [Problemas comuns](#problemas-comuns)
+8. [MCP: integrar outros sistemas](#mcp-integrar-outros-sistemas)
+9. [Banco de dados](#banco-de-dados)
+10. [Identidade visual](#identidade-visual)
+11. [Deploy em devservice.com.br](#deploy-em-devservicecombr)
+12. [Backup e manutenção](#backup-e-manutenção)
+13. [Problemas comuns](#problemas-comuns)
 
 ---
 
@@ -106,6 +107,7 @@ O app guarda a "casca" (HTML, CSS, JS, fonte e ícones) em cache para abrir ráp
 | `APP_PORT` | não | `8080` | Porta publicada no host. |
 | `DATABASE_URL` | não | (compose monta) | String de conexão, se for usar outro Postgres. |
 | `TZ_APP` | não | `America/Sao_Paulo` | Fuso usado para agrupar o histórico por hora, dia, semana e mês. |
+| `PUBLIC_URL` | não | deduzido do pedido | Endereço público, sem barra no final. Em produção já vem no `docker-compose.prod.yml`. |
 | `WEB_DIR` | não | `/app/web` | Pasta do frontend servida pelo Go. |
 
 ## Desenvolvimento sem Docker
@@ -131,6 +133,9 @@ O frontend é HTML, CSS e JS puros, sem build: edite `web/` e recarregue a pági
 │   ├── products.go          # produtos e movimentos (entrada/saída/ajuste/zerar)
 │   ├── history.go           # filtros e agrupamento do histórico
 │   ├── users.go             # gestão da equipe (admin)
+│   ├── mcp.go               # servidor MCP e ferramentas
+│   ├── integrations.go      # chaves de integração e níveis de acesso
+│   ├── oauth.go             # login OAuth para conectar o Claude
 │   ├── db.go                # conexão, migrações embutidas, admin inicial
 │   ├── httpx.go             # helpers HTTP, cabeçalhos de segurança, arquivos estáticos
 │   └── migrations/001_init.sql
@@ -170,6 +175,10 @@ Todas as rotas, menos `login` e `health`, exigem o cabeçalho `Authorization: Be
 | GET | `/api/audit` | `entity=product\|user`, `entity_id`, `from`, `to` | Registro de alterações (antes/depois, quem e quando). Não-admins veem só produtos |
 | GET | `/api/snapshot` | `at` (RFC 3339, ex. `2026-12-16T15:00:00Z`) | Estado de todos os produtos naquele momento |
 | GET | `/api/history` | `from`, `to` (AAAA-MM-DD), `products=1,2`, `group=auto\|hour\|day\|week\|month\|none` | `{groups, totals, truncated}` |
+| GET | `/api/integrations` | — | Admin: endereço do MCP, chaves e aplicativos conectados |
+| POST | `/api/integrations` | `{name, level}` | Admin: cria uma chave (`leitura`, `operacao` ou `admin`). Ela só aparece nesta resposta |
+| DELETE | `/api/integrations/{id}` | — | Admin: revoga uma chave |
+| DELETE | `/api/integrations/connections/{id}` | — | Admin: desconecta um aplicativo ligado por OAuth |
 | GET | `/api/users` | — | Admin: lista a equipe |
 | POST | `/api/users` | `{username, name?, password, is_admin?}` | Admin: cria um usuário com senha provisória |
 | PUT | `/api/users/{id}/password` | `{password}` | Admin: redefine para uma senha provisória (troca obrigatória no próximo login) |
@@ -184,14 +193,84 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/products/1/move -d 
 curl -s -H "Authorization: Bearer $TOKEN" "localhost:8080/api/history?from=2026-12-01&to=2026-12-31&group=day"
 ```
 
+## MCP: integrar outros sistemas
+
+O app tem um servidor [MCP](https://modelcontextprotocol.io) em **`https://estoque.devservice.com.br/mcp`** (Streamable HTTP, sem sessão). As ferramentas usam as mesmas regras da tela: o estoque não fica negativo, o histórico é imutável, remover é *soft delete* e toda ação sai com o nome de quem fez.
+
+### Conectar um sistema (chave)
+
+1. Em **Opções → Integrações → Criar chave de integração**, dê o nome do sistema e escolha o nível. Só administradores fazem isso.
+2. Copie a chave na hora. O banco guarda só o hash, então ela não aparece de novo.
+3. No sistema, mande a chave no cabeçalho `Authorization: Bearer est_...`. Configuração típica de cliente MCP:
+
+```json
+{
+  "mcpServers": {
+    "estoque": {
+      "type": "http",
+      "url": "https://estoque.devservice.com.br/mcp",
+      "headers": { "Authorization": "Bearer est_SUA_CHAVE" }
+    }
+  }
+}
+```
+
+Use uma chave por sistema. Assim o histórico mostra qual deles movimentou, e dá para revogar um sem parar os outros. A chave vale só para o `/mcp`, não para a API da tela.
+
+### Conectar o Claude (login)
+
+Em **Configurações → Conectores → Adicionar conector personalizado**, cole o endereço do MCP. Abre a tela do estoque: entre com seu usuário e escolha o que o Claude pode fazer. No Claude Code: `claude mcp add --transport http estoque https://estoque.devservice.com.br/mcp`.
+
+A conexão age em nome da pessoa e cai quando ela troca a senha, é desativada ou o administrador desconecta em **Opções → Integrações**.
+
+### Ferramentas
+
+| Nível | Ferramenta | O que faz |
+|---|---|---|
+| `leitura` | `listar_produtos` | Produtos e saldos, com busca e filtro de estoque baixo |
+| `leitura` | `consultar_historico` | Movimentos e totais de um período |
+| `leitura` | `estoque_em_data` | Saldos em uma data e hora do passado |
+| `leitura` | `consultar_alteracoes` | Quem mudou o cadastro, com antes e depois |
+| `operacao` | `registrar_entrada`, `registrar_saida` | Movimentam um ou mais produtos |
+| `operacao` | `ajustar_contagem` | Define o saldo contado |
+| `operacao` | `cadastrar_produto`, `editar_produto`, `reordenar_produtos` | Cadastro |
+| `admin` | `remover_produto`, `restaurar_produto`, `listar_produtos_removidos` | Remoção (soft delete) |
+
+Cada nível inclui os anteriores, e a conexão só enxerga as ferramentas do nível dela. A gestão de usuários fica de fora do MCP.
+
+### Baixa de um pedido
+
+```bash
+curl -s https://estoque.devservice.com.br/mcp \
+  -H "Authorization: Bearer $CHAVE" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"registrar_saida","arguments":{
+        "referencia":"pedido-123","itens":[{"produto":"Gelo 5kg","quantidade":10},{"produto_id":2,"quantidade":1}]}}}'
+```
+
+- **Tudo ou nada:** se faltar estoque em um item, nenhum é baixado.
+- **`referencia` evita baixa dupla:** repetir a mesma chamada devolve o resultado anterior com `ja_processado: true`. A mesma referência com outros itens é recusada. Ela vale por conexão, então cada sistema tem as suas.
+- **Cancelamento:** registre uma entrada com outra referência, como `pedido-123-estorno`.
+- **Erro de regra** (produto não encontrado, falta de estoque) vem com `isError: true` e a explicação no texto.
+
+### Testes
+
+Os testes sobem o servidor e usam o cliente MCP oficial. Precisam de um Postgres **descartável**:
+
+```bash
+cd backend
+TEST_DATABASE_URL='postgres://estoque:estoque@localhost:5432/estoque_teste?sslmode=disable' go test ./...
+```
+
 ## Banco de dados
 
 - `users`: login, nome, hash bcrypt, se é administrador e `must_change_password` (senha provisória).
 - `products`: nome, unidade, quantidade atual, passo, alerta mínimo, ordem e se está arquivado.
 - `audit_log` (imutável): versões de produtos e usuários (`before`/`after` em JSONB, sem o hash da senha), gravadas por gatilhos no próprio Postgres. O autor vem de `app.user_id`, definido pela API em cada transação. Assim, nenhuma alteração passa sem registro.
 - `movements` (imutável): uma linha por movimento, com produto, usuário, tipo, delta, saldo depois, observação e data. Tem índices por produto e data.
+- `api_keys`, `oauth_clients`, `oauth_codes`, `oauth_grants`: acessos do MCP. Chaves e tokens ficam só como hash.
+- `mcp_requests`: referências externas já processadas, com o resultado, para não movimentar duas vezes.
 
-Para criar uma nova migração, adicione `backend/migrations/002_algo.sql`. Ela roda uma vez e fica registrada em `schema_migrations`.
+Para criar uma nova migração, adicione `backend/migrations/006_algo.sql`. Ela roda uma vez e fica registrada em `schema_migrations`.
 
 ## Identidade visual
 
