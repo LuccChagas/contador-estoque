@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -271,6 +272,23 @@ func (a *App) handleReorderProducts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// apiError é um erro que pode ser mostrado a quem chamou (tela ou MCP).
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func writeAPIErr(w http.ResponseWriter, err error) {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		writeErr(w, ae.status, ae.msg)
+		return
+	}
+	writeErr(w, 500, "erro interno")
+}
+
 // handleMove registra entrada, saída, ajuste ou zeragem de forma atômica.
 func (a *App) handleMove(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
@@ -287,10 +305,6 @@ func (a *App) handleMove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if len(in.Note) > 200 {
-		writeErr(w, 400, "observação muito longa")
-		return
-	}
 	ctx := r.Context()
 	tx, err := a.beginAs(r)
 	if err != nil {
@@ -298,70 +312,73 @@ func (a *App) handleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-
-	var cur, step int
-	err = tx.QueryRow(ctx, `SELECT quantity, step FROM products WHERE id=$1 AND NOT archived FOR UPDATE`, id).Scan(&cur, &step)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeErr(w, 404, "produto não encontrado")
-		return
-	}
+	_, p, err := applyMove(ctx, tx, userFrom(r).ID, id, in.Kind, in.Amount, in.Note)
 	if err != nil {
-		writeErr(w, 500, "erro interno")
+		writeAPIErr(w, err)
 		return
-	}
-
-	var next int
-	switch in.Kind {
-	case "in", "out":
-		amt := in.Amount
-		if amt == 0 {
-			amt = step
-		}
-		if amt < 0 || amt > 1_000_000 {
-			writeErr(w, 400, "quantidade inválida")
-			return
-		}
-		if in.Kind == "in" {
-			next = cur + amt
-		} else {
-			next = cur - amt
-		}
-	case "set":
-		if in.Amount < 0 || in.Amount > 100_000_000 {
-			writeErr(w, 400, "quantidade inválida")
-			return
-		}
-		next = in.Amount
-	case "reset":
-		next = 0
-	default:
-		writeErr(w, 400, "tipo de movimento inválido")
-		return
-	}
-	if next < 0 {
-		writeErr(w, 409, "estoque não pode ficar negativo")
-		return
-	}
-	if next == cur && in.Kind != "reset" && in.Kind != "set" {
-		writeErr(w, 400, "nada a alterar")
-		return
-	}
-
-	p, err := scanProduct(tx.QueryRow(ctx, `UPDATE products SET quantity=$2, updated_at=now() WHERE id=$1 RETURNING `+productCols, id, next))
-	if err != nil {
-		writeErr(w, 500, "erro interno")
-		return
-	}
-	if next != cur {
-		if _, err := tx.Exec(ctx, `INSERT INTO movements (product_id, user_id, kind, delta, quantity_after, note) VALUES ($1,$2,$3,$4,$5,$6)`,
-			id, userFrom(r).ID, in.Kind, next-cur, next, strings.TrimSpace(in.Note)); err != nil {
-			writeErr(w, 500, "erro interno")
-			return
-		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
 	writeJSON(w, 200, p)
+}
+
+// applyMove aplica um movimento dentro da transação e devolve o saldo anterior e o produto atualizado.
+// É a única regra de movimentação: a tela e o MCP passam por aqui.
+func applyMove(ctx context.Context, tx pgx.Tx, userID, id int64, kind string, amount int, note string) (int, Product, error) {
+	fail := func(status int, msg string) (int, Product, error) { return 0, Product{}, &apiError{status, msg} }
+	if len(note) > 200 {
+		return fail(400, "observação muito longa")
+	}
+
+	var cur, step int
+	err := tx.QueryRow(ctx, `SELECT quantity, step FROM products WHERE id=$1 AND NOT archived FOR UPDATE`, id).Scan(&cur, &step)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fail(404, "produto não encontrado")
+	}
+	if err != nil {
+		return 0, Product{}, err
+	}
+
+	var next int
+	switch kind {
+	case "in", "out":
+		amt := amount
+		if amt == 0 {
+			amt = step
+		}
+		if amt < 0 || amt > 1_000_000 {
+			return fail(400, "quantidade inválida")
+		}
+		if kind == "in" {
+			next = cur + amt
+		} else {
+			next = cur - amt
+		}
+	case "set":
+		if amount < 0 || amount > 100_000_000 {
+			return fail(400, "quantidade inválida")
+		}
+		next = amount
+	case "reset":
+		next = 0
+	default:
+		return fail(400, "tipo de movimento inválido")
+	}
+	if next < 0 {
+		return fail(409, "estoque não pode ficar negativo")
+	}
+
+	p, err := scanProduct(tx.QueryRow(ctx, `UPDATE products SET quantity=$2, updated_at=now() WHERE id=$1 RETURNING `+productCols, id, next))
+	if err != nil {
+		return 0, Product{}, err
+	}
+	if next != cur {
+		if _, err := tx.Exec(ctx, `INSERT INTO movements (product_id, user_id, kind, delta, quantity_after, note) VALUES ($1,$2,$3,$4,$5,$6)`,
+			id, userID, kind, next-cur, next, strings.TrimSpace(note)); err != nil {
+			return 0, Product{}, err
+		}
+	}
+	return cur, p, nil
 }

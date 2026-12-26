@@ -1,5 +1,5 @@
 // Service worker: guarda a "casca" do app para abrir rápido. A API nunca é cacheada.
-const CACHE = "estoque-v4";
+const CACHE = "estoque-v5";
 const SHELL = ["/", "/app.css", "/app.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/apple-touch-icon.png", "/fonts/archivo-latin.woff2"];
 
 self.addEventListener("install", (e) => {
@@ -12,7 +12,7 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  if (e.request.method !== "GET" || url.origin !== location.origin || /^\/(api\/|oauth\/|mcp$|\.well-known\/)/.test(url.pathname)) return;
   // rede primeiro, cache se estiver offline
   e.respondWith(
     fetch(e.request)

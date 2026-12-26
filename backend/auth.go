@@ -92,17 +92,12 @@ func (a *App) requireAdmin(next http.Handler) http.HandlerFunc {
 
 func (a *App) userByUsername(ctx context.Context, username string) (User, error) {
 	var u User
-	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin, must_change_password FROM users WHERE username=$1 AND active`, username).
+	err := a.db.QueryRow(ctx, `SELECT id, username, name, is_admin, must_change_password FROM users WHERE username=$1 AND active AND NOT is_service`, username).
 		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword)
 	return u, err
 }
 
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
-	if !a.limiter.allow(ip) {
-		writeErr(w, 429, "muitas tentativas, aguarde alguns minutos")
-		return
-	}
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -111,35 +106,45 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	in.Username = strings.ToLower(strings.TrimSpace(in.Username))
-
-	var u User
-	var hash string
-	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, must_change_password, password_hash FROM users WHERE username=$1 AND active`, in.Username).
-		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// compara contra um hash fixo para não revelar se o usuário existe pelo tempo de resposta
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password))
-		a.limiter.fail(ip)
-		writeErr(w, 401, "usuário ou senha incorretos")
-		return
-	}
+	u, err := a.checkPassword(r, in.Username, in.Password)
 	if err != nil {
-		writeErr(w, 500, "erro interno")
+		writeAPIErr(w, err)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
-		a.limiter.fail(ip)
-		writeErr(w, 401, "usuário ou senha incorretos")
-		return
-	}
-	a.limiter.reset(ip)
 	tok, exp, err := a.issueToken(u)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": tok, "expires_at": exp, "user": u})
+}
+
+// checkPassword confere usuário e senha, com o limite de tentativas por IP.
+func (a *App) checkPassword(r *http.Request, username, password string) (User, error) {
+	ip := clientIP(r)
+	if !a.limiter.allow(ip) {
+		return User{}, &apiError{429, "muitas tentativas, aguarde alguns minutos"}
+	}
+	username = strings.ToLower(strings.TrimSpace(username))
+	var u User
+	var hash string
+	err := a.db.QueryRow(r.Context(), `SELECT id, username, name, is_admin, must_change_password, password_hash FROM users WHERE username=$1 AND active AND NOT is_service`, username).
+		Scan(&u.ID, &u.Username, &u.Name, &u.IsAdmin, &u.MustChangePassword, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// compara contra um hash fixo para não revelar se o usuário existe pelo tempo de resposta
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		a.limiter.fail(ip)
+		return User{}, &apiError{401, "usuário ou senha incorretos"}
+	}
+	if err != nil {
+		return User{}, err
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		a.limiter.fail(ip)
+		return User{}, &apiError{401, "usuário ou senha incorretos"}
+	}
+	a.limiter.reset(ip)
+	return u, nil
 }
 
 func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {

@@ -35,6 +35,7 @@ services:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD no .env}
       TZ_APP: America/Sao_Paulo
+      PUBLIC_URL: https://estoque.devservice.com.br
     networks:
       - interna
       - proxy

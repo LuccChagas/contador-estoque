@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ type App struct {
 	jwtSecret []byte
 	loc       *time.Location
 	limiter   *loginLimiter
+	publicURL string // endereço público, ex.: https://estoque.devservice.com.br (vazio = deduz do pedido)
 }
 
 func env(key, def string) string {
@@ -51,7 +53,7 @@ func main() {
 		log.Fatalf("admin: %v", err)
 	}
 
-	app := &App{db: db, jwtSecret: []byte(secret), loc: loc, limiter: newLoginLimiter()}
+	app := &App{db: db, jwtSecret: []byte(secret), loc: loc, limiter: newLoginLimiter(), publicURL: strings.TrimRight(os.Getenv("PUBLIC_URL"), "/")}
 
 	srv := &http.Server{
 		Addr:              ":" + env("PORT", "8080"),
@@ -108,6 +110,14 @@ func (a *App) routes(webDir string) http.Handler {
 	mux.Handle("DELETE /api/users/{id}", admin(a.handleDeleteUser))
 	mux.Handle("POST /api/users/{id}/reactivate", admin(a.handleReactivateUser))
 	mux.Handle("PUT /api/users/{id}/password", admin(a.handleResetUserPassword))
+
+	mux.Handle("GET /api/integrations", admin(a.handleListIntegrations))
+	mux.Handle("POST /api/integrations", admin(a.handleCreateIntegration))
+	mux.Handle("DELETE /api/integrations/{id}", admin(a.handleRevokeIntegration))
+	mux.Handle("DELETE /api/integrations/connections/{id}", admin(a.handleRevokeConnection))
+
+	mux.Handle("/mcp", a.mcpHandler())
+	a.oauthRoutes(mux)
 
 	mux.Handle("/", staticHandler(webDir))
 

@@ -316,3 +316,4 @@ dialog::backdrop { background: #021229cc; }
 .updated-by, .tm-meta { color: var(--muted); font-size: 12px; margin-top: 4px; text-align: center; }
 .tm-card .num { font-size: 48px; }
 input[type="datetime-local"] { color-scheme: dark; min-width: 0; }
+.break { overflow-wrap: anywhere; }
